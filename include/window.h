@@ -27,13 +27,13 @@ GLuint create_VAO(float *vertices, int vertex_count,
                        GLuint *indices, int index_count);
 
 // 初始化场景（创建几何体、着色器）
-void init_scene();
+void init_scene(void);
 
 // 初始化窗口并返回是否成功（0成功，-1失败）
 int init_window(int argc, char **argv);
 
 // 显示回调（每帧渲染）
-void display();
+void display(void);
 
 // 窗口大小变化回调
 void reshape(int w, int h);

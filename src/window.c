@@ -146,7 +146,7 @@ static float saved_clip_near_offset;
 static float saved_clip_far_offset;
 
 // 拖动状态
-enum { DRAG_NONE = -1 };
+enum { DRAG_NONE = -1 }; // 必须是负的，0 开始代表真实按键。
 static int drag_button = DRAG_NONE; // 所有按键都是自然数，这里用负数代表没有拖拽。
 static int last_mouse_x = 0, last_mouse_y = 0;
 
@@ -166,55 +166,33 @@ static const float PAN_SPEED   =  2.0f;    // 每像素世界单位（平移）
 // 显示的原子球半径是原子共价半径多少倍
 static const float ATOMIC_RADIUS_DISPLAY_SCALE = 0.5f;
 
-// 创建 VAO（包含 VBO 和 EBO）
-GLuint create_VAO(float *vertices, int vertex_count,
-                       GLuint *indices, int index_count) {
-    GLuint VAO, VBO, EBO;
-    // 申请一个 OpenGL 资源编号
-    // VBO 存放顶点信息（位置、法线...），EBO 存放片元对应的顶点序号，VAO 告诉 OpenGL 如何解释 VBO 的数据
-    glGenVertexArrays(1, &VAO);
-    glGenBuffers(1, &VBO);
-    glGenBuffers(1, &EBO);
-
-    // 必须先绑定VAO，然后绑定VBO，传顶点数据，再绑定EBO，传索引数据，设置顶点属性指针，最后解绑VAO
-
-    // 绑定 VAO
-    // 这里绑定是为了写入配置
-    glBindVertexArray(VAO);
-
-    // STATIC：数据一次性上传，之后基本不改。
-    // DRAW：数据用于绘制（GPU 读取来渲染）
-    // GL_DYNAMIC_DRAW： 内容会被频繁修改（每帧更新顶点）
-    // GL_STREAM_DRAW：几乎每次绘制都变（每帧完全重写流式数据）
-
-    // 上传顶点数据到 VBO
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-    glBufferData(GL_ARRAY_BUFFER, vertex_count * 6 * sizeof(float),
-                 vertices, GL_STATIC_DRAW);
-
-    // 上传索引数据到 EBO
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, EBO);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, index_count * sizeof(GLuint),
-                 indices, GL_STATIC_DRAW);
-
-    // GL_FALSE：这里指不归一化，原样传给着色器
-
-    // 设置顶点属性指针
-    // 位置 (location = 0)：3个float，步长6个float，偏移0
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE,
-                          6 * sizeof(float), (void *)0);
-    glEnableVertexAttribArray(0);
-    // 法线 (location = 1)：3个float，步长6个float，偏移3个float
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE,
-                          6 * sizeof(float), (void *)(3 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-
-    glBindVertexArray(0); // 绑定到空默认0，也就是解绑，防止后续误操作，也就是后续操作不会再碰这个VAO。
-    return VAO;
-}
 
 // 计算分子质心（只调用一次，分子坐标加载后不变）
-static void compute_mol_center() {
+static void compute_mol_center(void);
+
+// 计算分子的包围球半径（到质心的最大距离，要考虑到原子球也有半径；只算一次）
+static float compute_mol_radius(void);
+
+// 把 eye 和 center 一起平移（整个视图平移，不改变眼距 D）
+static void pan_camera(const float *pan);
+
+// 保存初始视角（供双击恢复）
+static void save_initial_view(void);
+
+// 恢复初始视角（双击恢复）
+static void restore_initial_view(void);
+// 滚轮：统一改规范 view_size（正交、透视都由此推导投影）
+static void mouse_wheel_func(int wheel, int direction, int x, int y);
+
+// 鼠标按键 + 滚轮回调
+static void mouse_func(int button, int state, int x, int y);
+
+// 按住拖动回调：左=绕X/Y，中=沿X/Y平移，右=绕Z + 沿Z平移。一律让分子“跟手”（抓分子约定）
+static void motion_func(int x, int y);
+
+
+// 计算分子质心（只调用一次，分子坐标加载后不变）
+static void compute_mol_center(void) {
     memset(mol_center, 0, 3 * sizeof(float));
     if (mol->natoms == 0) return;
     float mass_weighted_coord[3];
@@ -231,7 +209,7 @@ static void compute_mol_center() {
 }
 
 // 计算分子的包围球半径（到质心的最大距离，要考虑到原子球也有半径；只算一次）
-static float compute_mol_radius() {
+static float compute_mol_radius(void) {
     if (mol->natoms == 0) return 1.0f;
     float max_r = 0.f;
     float delta[3];
@@ -256,7 +234,7 @@ static void pan_camera(const float *pan) {
 }
 
 // 保存初始视角（供双击恢复）
-static void save_initial_view() {
+static void save_initial_view(void) {
     vec3_copy(saved_eye, eye);
     vec3_copy(saved_center, center);
     vec3_copy(saved_up, up);
@@ -268,7 +246,7 @@ static void save_initial_view() {
 }
 
 // 恢复初始视角（双击恢复）
-static void restore_initial_view() {
+static void restore_initial_view(void) {
     vec3_copy(eye, saved_eye);
     vec3_copy(center, saved_center);
     vec3_copy(up, saved_up);
@@ -410,8 +388,55 @@ static void motion_func(int x, int y) {
     glutPostRedisplay();
 }
 
+// 创建 VAO（包含 VBO 和 EBO）
+GLuint create_VAO(float *vertices, int vertex_count,
+                       GLuint *indices, int index_count) {
+    GLuint VAO, VBO, EBO;
+    // 申请一个 OpenGL 资源编号
+    // VBO 存放顶点信息（位置、法线...），EBO 存放片元对应的顶点序号，VAO 告诉 OpenGL 如何解释 VBO 的数据
+    glGenVertexArrays(1, &VAO);
+    glGenBuffers(1, &VBO);
+    glGenBuffers(1, &EBO);
+
+    // 必须先绑定VAO，然后绑定VBO，传顶点数据，再绑定EBO，传索引数据，设置顶点属性指针，最后解绑VAO
+
+    // 绑定 VAO
+    // 这里绑定是为了写入配置
+    glBindVertexArray(VAO);
+
+    // STATIC：数据一次性上传，之后基本不改。
+    // DRAW：数据用于绘制（GPU 读取来渲染）
+    // GL_DYNAMIC_DRAW： 内容会被频繁修改（每帧更新顶点）
+    // GL_STREAM_DRAW：几乎每次绘制都变（每帧完全重写流式数据）
+
+    // 上传顶点数据到 VBO
+    glBindBuffer(GL_ARRAY_BUFFER, VBO);
+    glBufferData(GL_ARRAY_BUFFER, vertex_count * 6 * sizeof(float),
+                 vertices, GL_STATIC_DRAW);
+
+    // 上传索引数据到 EBO
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, EBO);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, index_count * sizeof(GLuint),
+                 indices, GL_STATIC_DRAW);
+
+    // GL_FALSE：这里指不归一化，原样传给着色器
+
+    // 设置顶点属性指针
+    // 位置 (location = 0)：3个float，步长6个float，偏移0
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE,
+                          6 * sizeof(float), (void *)0);
+    glEnableVertexAttribArray(0);
+    // 法线 (location = 1)：3个float，步长6个float，偏移3个float
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE,
+                          6 * sizeof(float), (void *)(3 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+
+    glBindVertexArray(0); // 绑定到空默认0，也就是解绑，防止后续误操作，也就是后续操作不会再碰这个VAO。
+    return VAO;
+}
+
 // 显示回调（每帧渲染）
-void display() {
+void display(void) {
     // 清屏
     // 背景色 RGBA
     glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -886,7 +911,7 @@ int init_window(int argc, char **argv) {
 }
 
 // 初始化场景（创建几何体、着色器）
-void init_scene() {
+void init_scene(void) {
     #ifdef USE_HIGH_RESOLUTION
     const int sectors = 32; // 经纬球和圆柱的经向块数
     const int stacks = 32; // 只有经纬球用的到，纬向块数
@@ -1023,7 +1048,7 @@ void keyboard(unsigned char key, int x, int y) {
 }
 
 // 注册回调
-void register_callbacks() {
+void register_callbacks(void) {
     glutDisplayFunc(display);
     glutReshapeFunc(reshape);
     glutKeyboardFunc(keyboard);

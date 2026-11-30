@@ -22,7 +22,7 @@ unsigned int get_atomic_index(const char *element) {
 static Periodic_table_item *elements_hash_table = NULL;
 static bool hash_table_generated = false;
 
-void generate_elements_hash_table() {
+void generate_elements_hash_table(void) {
     Periodic_table_item *current = NULL;
 
     for (unsigned int i = 1u; i <= max_atomic_number; ++ i) {
@@ -40,7 +40,7 @@ void generate_elements_hash_table() {
     return;
 }
 
-void destroy_elements_hash_table() {
+void destroy_elements_hash_table(void) {
     Periodic_table_item *current = NULL;
     Periodic_table_item *next_node = NULL;
 

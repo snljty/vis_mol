@@ -34,8 +34,8 @@ typedef struct {
     UT_hash_handle hh;
 } Periodic_table_item;
 
-void generate_elements_hash_table();
-void destroy_elements_hash_table();
+void generate_elements_hash_table(void);
+void destroy_elements_hash_table(void);
 
 #endif
 
