@@ -909,14 +909,28 @@ void display(void) {
 
 int init_window(int argc, char **argv) {
     // 先读入分子
-    if (argc - 1 != 1) {
-        fprintf(stdout, "Usage: \"%s\" xxx.gjf|xyz|out|fch\n", argv[0]);
-        exit(EXIT_SUCCESS);
-    }
+    char ifilename[PATH_MAX + 1] = "";
 
-    char ifilename[PATH_MAX + 1];
-    ifilename[PATH_MAX] = '\0';
-    strncpy(ifilename, argv[1], PATH_MAX);
+    // if (argc - 1 != 1) {
+    //     fprintf(stdout, "Usage: \"%s\" xxx.gjf|xyz|out|fch\n", argv[0]);
+    //     exit(EXIT_SUCCESS);
+    // }
+
+    if (argc - 1 == 0) {
+        printf("Input file name: ");
+        fflush(stdout);
+        if (!fgets(ifilename, PATH_MAX, stdin)) {
+            fprintf(stderr, "Error! Cannot read input filename.\n");
+            exit(EXIT_FAILURE);
+        }
+        long ifilename_length = strlen(ifilename);
+        while (ifilename_length > 0 && ifilename[ifilename_length - 1] == '\n') {
+            ifilename[-- ifilename_length] = '\0';
+        }
+    } else {
+        strncpy(ifilename, argv[1], PATH_MAX);
+    }
+    printf("ifilename = \"%s\"\n", ifilename);
 
     // 全局变量 mol
     mol = read_molecule(ifilename);
