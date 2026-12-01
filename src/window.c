@@ -106,6 +106,18 @@ static GLint model3_inverse_transpose_location;
 static GLint model_location;
 static GLint object_color_location;
 
+// ==================== MSAA 离屏帧缓冲 ====================
+// 背景：Windows 下 FreeGLUT 的 Win32 后端用 PIXELFORMATDESCRIPTOR + ChoosePixelFormat
+// 选像素格式，这个结构体没有采样数字段，所以默认帧缓冲拿不到多重采样
+// （GL_SAMPLE_BUFFERS=0、GL_SAMPLES=0，而 GL_MAX_SAMPLES 正常）。
+// 解决：自己建一个多重采样 FBO，每帧渲染到它，再 blit 解析到默认帧缓冲。
+// 完全不依赖窗口库，Windows/Linux 行为一致。
+static GLuint  msaa_fbo = 0;
+static GLuint  msaa_color_rbo = 0;
+static GLuint  msaa_depth_rbo = 0;
+static GLsizei msaa_samples = 0;      // 实际拿到的采样数，0 = 未启用
+static int     msaa_width = 0, msaa_height = 0;
+
 // ==================== 相机控制状态 ====================
 // 是否用两种颜色显示化学键
 static const bool bonds_two_colors = true;
@@ -173,6 +185,13 @@ static void compute_mol_center(void);
 // 计算分子的包围球半径（到质心的最大距离，要考虑到原子球也有半径；只算一次）
 static float compute_mol_radius(void);
 
+// 销毁 MSAA 帧缓冲
+static void destroy_msaa_framebuffer(void);
+
+// 按窗口尺寸创建（或重建）多重采样 FBO。任何一步失败都回退为 0，
+// 即直接渲染默认帧缓冲（没有抗锯齿，但程序照常工作）。
+static void create_msaa_framebuffer(int width, int height);
+
 // 把 eye 和 center 一起平移（整个视图平移，不改变眼距 D）
 static void pan_camera(const float *pan);
 
@@ -221,6 +240,72 @@ static float compute_mol_radius(void) {
     }
     if (max_r < 1E-6f) max_r = 1.0f; // 退化时的兜底
     return max_r;
+}
+
+static void destroy_msaa_framebuffer(void) {
+    if (msaa_fbo)       { glDeleteFramebuffers(1, &msaa_fbo);        msaa_fbo = 0; }
+    if (msaa_color_rbo) { glDeleteRenderbuffers(1, &msaa_color_rbo); msaa_color_rbo = 0; }
+    if (msaa_depth_rbo) { glDeleteRenderbuffers(1, &msaa_depth_rbo); msaa_depth_rbo = 0; }
+    msaa_samples = 0;
+    msaa_width = msaa_height = 0;
+}
+
+// 按窗口尺寸创建（或重建）多重采样 FBO。任何一步失败都回退为 0，
+// 即直接渲染默认帧缓冲（没有抗锯齿，但程序照常工作）。
+static void create_msaa_framebuffer(int width, int height) {
+    // 只 blit 颜色是故意的：默认帧缓冲的深度在下一帧完全用不到，少一次跨格式 blit 的兼容性问题。
+    // 如果以后要 glReadPixels 读深度，再改成 GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT。
+    destroy_msaa_framebuffer();
+
+    if (width  < 1) width  = 1;
+    if (height < 1) height = 1;
+
+    GLint max_samples = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &max_samples);   // 硬件/FBO 上限
+    GLsizei samples = 4;
+    if (max_samples < samples) samples = (GLsizei)max_samples;
+    if (samples < 2) {
+        // 连 2x 都拿不到，别去建无效 FBO
+        msaa_width = width; msaa_height = height;
+        fprintf(stderr, "MSAA: fallback (GL_MAX_SAMPLES=%d)\n", max_samples);
+        return;
+    }
+
+    glGenFramebuffers(1, &msaa_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, msaa_fbo);
+
+    // 颜色附件：多重采样 renderbuffer。注意必须用 glRenderbufferStorageMultisample，
+    // 不能用 glTexImage2D / glRenderbufferStorage。
+    glGenRenderbuffers(1, &msaa_color_rbo);
+    glBindRenderbuffer(GL_RENDERBUFFER, msaa_color_rbo);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                              GL_RENDERBUFFER, msaa_color_rbo);
+
+    // 深度附件：同一个 FBO 上所有附件的采样数必须一致，所以也要多重采样。
+    glGenRenderbuffers(1, &msaa_depth_rbo);
+    glBindRenderbuffer(GL_RENDERBUFFER, msaa_depth_rbo);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                              GL_RENDERBUFFER, msaa_depth_rbo);
+
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        destroy_msaa_framebuffer();
+        msaa_width = width; msaa_height = height;   // 记下尺寸，避免每次 reshape 反复重试
+        fprintf(stderr, "MSAA: framebuffer incomplete (0x%X), fallback\n", status);
+        return;
+    }
+
+    // 驱动可能降级（请求 4x 实际给 2x），查真实值
+    GLint actual = 0;
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_SAMPLES, &actual);
+    msaa_samples = (GLsizei)actual;
+    msaa_width = width; msaa_height = height;
+
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 // 之前有static void orbit_camera(const float *axis, float angle);和static void roll_camera(float angle);函数，
@@ -437,6 +522,9 @@ GLuint create_VAO(float *vertices, int vertex_count,
 
 // 显示回调（每帧渲染）
 void display(void) {
+    // 有 MSAA FBO 就渲染到它上面；msaa_fbo==0 时等于直接画默认帧缓冲
+    glBindFramebuffer(GL_FRAMEBUFFER, msaa_fbo);
+
     // 清屏
     // 背景色 RGBA
     glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -803,6 +891,17 @@ void display(void) {
     // 解绑球的 VAO
     // glBindVertexArray(0);
 
+    // 把多重采样 FBO 解析到默认帧缓冲（只 blit 颜色即可，
+    // 深度缓冲下一帧又会重新 clear，不必搬过去）
+    if (msaa_fbo) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, msaa_fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, msaa_width, msaa_height,
+                          0, 0, msaa_width, msaa_height,
+                          GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
     glutSwapBuffers(); // 双缓冲模式把"后缓冲"和"前缓冲"交换
     glutPostRedisplay();  // 持续刷新，刷新率未开启垂直同步取决于GPU计算力，开启了取决于屏幕刷新率（和GPU最大计算力的最小值）
     // glUseProgram(0); // 解除激活着色器，通常没必要而且不这么做，核心模式没有着色器无法绘图。
@@ -1003,6 +1102,9 @@ void init_scene(void) {
     clip_far_offset  = 0.0f;
 
     save_initial_view();
+
+    // 创建 MSAA 离屏帧缓冲（此时 GLAD 已加载、上下文有效）
+    create_msaa_framebuffer(win_width, win_height);
 }
 
 // 窗口大小变化回调
@@ -1014,6 +1116,11 @@ void reshape(int w, int h) {
     win_width  = w;
     win_height = h;
     glViewport(0, 0, w, h); // 左下角x y坐标、宽度和高度
+
+    // 如果窗口尺寸变了，MSAA FBO 也要重建（尺寸相同就跳过，避免拖动窗口时反复重建）
+    if (w != msaa_width || h != msaa_height) {
+        create_msaa_framebuffer(w, h);
+    }
 }
 
 // 键盘回调（ESC 退出）
