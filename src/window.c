@@ -91,9 +91,9 @@ Molecule *mol = NULL;
 // 按 ESC 键退出程序。
 
 // 全局变量：VAO、索引数量、着色器程序
-// init_scene函数设置了它们的值，用来给display函数使用
-static GLuint sphere_VAO, cylinder_VAO; // 球和圆柱VAO的handle编号
-static int sphere_idx_count, cylinder_idx_count; // 球和圆柱的顶点个数，geometry.c里面的函数计算他们的值
+// init_scene 函数设置了它们的值，用来给 display 函数使用
+static GLuint sphere_VAO, cylinder_VAO; // 球和圆柱 VAO 的 handle 编号
+static int sphere_idx_count, cylinder_idx_count; // 球和圆柱的顶点个数，geometry.c 里面的函数计算他们的值
 static GLuint shader_program; // 着色器handle编号
 
 // 获取着色器中全局变量编号
@@ -112,11 +112,31 @@ static GLint object_color_location;
 // （GL_SAMPLE_BUFFERS=0、GL_SAMPLES=0，而 GL_MAX_SAMPLES 正常）。
 // 解决：自己建一个多重采样 FBO，每帧渲染到它，再 blit 解析到默认帧缓冲。
 // 完全不依赖窗口库，Windows/Linux 行为一致。
+// 按照 MSAA 原理，一个 FBO 应该对应颜色和深度两个 RBO。
 static GLuint  msaa_fbo = 0;
 static GLuint  msaa_color_rbo = 0;
 static GLuint  msaa_depth_rbo = 0;
 static GLsizei msaa_samples = 0;      // 实际拿到的采样数，0 = 未启用
 static int     msaa_width = 0, msaa_height = 0;
+// MSAA 的原理是"着色次数不变，只增加覆盖率/深度的采样"。也就是只有光栅化覆盖测试（coverage）和深度/模板测试变成N倍，比如4x。
+// MSAA 4x 的代价主要是显存和带宽的 4 倍，而不是着色计算量的 4 倍；加 4x 一般只掉几个到几十个百分点，
+// 对于内部像素（一个三角形完全覆盖整个像素，4 个采样点都被覆盖），硬件知道 4 份颜色/深度都一样，
+// 通常会做压缩（NVIDIA/AMD 的 MSAA color/depth compression），写带宽不会真的 4 倍。真正"4 份不一样"的只有边缘像素。
+
+// | 维度 | MSAA | FXAA | SSAA |
+// |---|---|---|---|
+// | 全称 | Multisample AA | Fast Approximate AA | Supersampling AA |
+// | 处理阶段 | 光栅化（几何阶段内） | 后处理（画面已渲染完） | 整个渲染 + 降采样 |
+// | 核心机制 | 每像素 n 个子采样点做覆盖/深度测试，最后 resolve 平均 | 检测亮度/颜色边缘，沿边缘方向做方向性模糊 | 按 n 倍分辨率渲染，再缩小回目标分辨率 |
+// | 每像素着色次数 | **1 次**（默认） | 1 次 + 1 个全屏 pass | **n 次** |
+// | 几何边缘 | 很好 | 中等（阶梯变平滑，但会轻微糊） | 最好 |
+// | 着色/纹理/高光锯齿 | **无效**（每像素只着色一次） | 部分有效（靠边缘检测，会模糊细节/文字） | **有效**（每个子像素都完整着色） |
+// | 透明（alpha blend）边缘 | 基本无效（除非 alpha-to-coverage） | 有效（全屏后处理不分图元） | 有效 |
+// | 显存/带宽 | 颜色+深度 ×4（4x） | ≈1×（多一张全屏纹理） | 渲染目标 ×4（颜色+深度） |
+// | 运行开销 | 低–中（约 5–30%） | **很低**（一次全屏 pass） | **高**（接近 4×，视是否带宽/着色受限） |
+// | 时域稳定性 | 稳定 | **不稳定**（细线/高对比边缘易闪烁） | 稳定 |
+// | 需要什么 | 多样本 FBO（或多样本窗口），无需着色器 | FBO + 全屏四边形 + FXAA 着色器 | 大尺寸 FBO + 缩小 blit/采样 |
+// | 实现难度 | 简单 | 中 | 简单 |
 
 // ==================== 相机控制状态 ====================
 // 是否用两种颜色显示化学键
@@ -243,7 +263,7 @@ static float compute_mol_radius(void) {
 }
 
 static void destroy_msaa_framebuffer(void) {
-    if (msaa_fbo)       { glDeleteFramebuffers(1, &msaa_fbo);        msaa_fbo = 0; }
+    if (msaa_fbo)       { glDeleteFramebuffers( 1, &msaa_fbo);       msaa_fbo = 0; }
     if (msaa_color_rbo) { glDeleteRenderbuffers(1, &msaa_color_rbo); msaa_color_rbo = 0; }
     if (msaa_depth_rbo) { glDeleteRenderbuffers(1, &msaa_depth_rbo); msaa_depth_rbo = 0; }
     msaa_samples = 0;
@@ -255,6 +275,7 @@ static void destroy_msaa_framebuffer(void) {
 static void create_msaa_framebuffer(int width, int height) {
     // 只 blit 颜色是故意的：默认帧缓冲的深度在下一帧完全用不到，少一次跨格式 blit 的兼容性问题。
     // 如果以后要 glReadPixels 读深度，再改成 GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT。
+    // msaa_fbo msaa_color_rbo msaa_depth_rbo 是全局静态变量，已经初始化为 0 了。
     destroy_msaa_framebuffer();
 
     if (width  < 1) width  = 1;
@@ -271,24 +292,51 @@ static void create_msaa_framebuffer(int width, int height) {
         return;
     }
 
+    // 第一个参数是生成几个 FBO ID
     glGenFramebuffers(1, &msaa_fbo);
+    // 绑定到 GL_FRAMEBUFFER 这个目标上
     glBindFramebuffer(GL_FRAMEBUFFER, msaa_fbo);
 
     // 颜色附件：多重采样 renderbuffer。注意必须用 glRenderbufferStorageMultisample，
     // 不能用 glTexImage2D / glRenderbufferStorage。
+    // 同理，第一个参数是生成几个 RBO ID
     glGenRenderbuffers(1, &msaa_color_rbo);
+    // 绑定到 GL_RENDERBUFFER 这个目标上
     glBindRenderbuffer(GL_RENDERBUFFER, msaa_color_rbo);
+
+    // GL_RGB8：R/G/B 各 8 位，无 alpha，24 bit/像素；
+    // GL_RGBA16F：每通道 16 位浮点（HDR 用）；
+    // GL_SRGB8_ALPHA8：sRGB 编码的 RGBA8（做 gamma 正确时用）。
+    // 真正分配存储：给当前绑定的 renderbuffer 分配 width × height、每像素 samples 个采样、内部格式 GL_RGBA8 的存储。
+    // 这行执行后才真正占显存；前面的 glGen 只是名字。Multisample 版本是关键——普通 glRenderbufferStorage 只能分配单采样存储。
+    // 这里 samples 控制创建 ?x 多重采样缓冲。下面深度同。
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
+    GLenum err = glGetError();
+    if (err != GL_NO_ERROR) {
+        fprintf(stderr, "MSAA color RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
+        return;
+    }
+
+    // FBO 的颜色附件"槽位"之一。
+    // 一个 FBO 可以有多个颜色附件（GL_COLOR_ATTACHMENT0、...1、...2 …，上限是 GL_MAX_COLOR_ATTACHMENTS），
+    // 用于 多渲染目标 （Multiple Render Target，MRT）（一次 draw 写多张图，G-buffer / 延迟渲染那种）。
+    // 0 号是主颜色输出：片元着色器里 out vec4 frag_color;（
+    // 没写 layout(location=...) 时默认 location 0）写的就是它。
+    // 这种单输出渲染，挂到 COLOR_ATTACHMENT0 正好对应 frag_color。
+    // 片元着色器输出（frag_color）
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                               GL_RENDERBUFFER, msaa_color_rbo);
 
     // 深度附件：同一个 FBO 上所有附件的采样数必须一致，所以也要多重采样。
     glGenRenderbuffers(1, &msaa_depth_rbo);
     glBindRenderbuffer(GL_RENDERBUFFER, msaa_depth_rbo);
+    // 保存一个 24 位的深度值，用于深度测试。光栅化阶段的深度测试自动写它。 
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                               GL_RENDERBUFFER, msaa_depth_rbo);
 
+    // 查看 FBO 构建情况，如果失败，会退到没有 MSAA 的情况。
+    // RBO 没有自己的 status，只是通过下文查看了 RBO 真实值。
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -304,6 +352,7 @@ static void create_msaa_framebuffer(int width, int height) {
     msaa_samples = (GLsizei)actual;
     msaa_width = width; msaa_height = height;
 
+    // 解绑 RBO 和 FBO
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -516,7 +565,8 @@ GLuint create_VAO(float *vertices, int vertex_count,
                           6 * sizeof(float), (void *)(3 * sizeof(float)));
     glEnableVertexAttribArray(1);
 
-    glBindVertexArray(0); // 绑定到空默认0，也就是解绑，防止后续误操作，也就是后续操作不会再碰这个VAO。
+    // 绑定到空默认0，也就是解绑，防止后续误操作，也就是后续操作不会再碰这个VAO。
+    glBindVertexArray(0);
     return VAO;
 }
 
@@ -891,15 +941,33 @@ void display(void) {
     // 解绑球的 VAO
     // glBindVertexArray(0);
 
-    // 把多重采样 FBO 解析到默认帧缓冲（只 blit 颜色即可，
-    // 深度缓冲下一帧又会重新 clear，不必搬过去）
+    // 把多重采样 FBO 解析到默认帧缓冲（只 blit 颜色即可，深度缓冲下一帧又会重新 clear，不必搬过去）
+    // 只有 MSAA FBO 创建成功才做 resolve；失败时 msaa_fbo == 0，前面渲染本来就落在默认帧缓冲上，不需要搬。
     if (msaa_fbo) {
+        // 把 msaa_fbo 绑到 READ 绑定点，即"blit 的数据源"。
         glBindFramebuffer(GL_READ_FRAMEBUFFER, msaa_fbo);
+        // 把 0（默认帧缓冲 / 窗口）绑到 DRAW 绑定点，即"blit 的目标"。
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        // 把多个采样点合成一个像素"——由 glBlitFramebuffer 做 resolve
+        // 颜色是对 4 个采样做平均（box filter），得到最终抗锯齿的边缘。这一步不是 draw，不经过着色器。
         glBlitFramebuffer(0, 0, msaa_width, msaa_height,
                           0, 0, msaa_width, msaa_height,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        // 把 READ 帧缓冲的源矩形 (0,0)-(w,h) 搬到 DRAW 帧缓冲的目标矩形 (0,0)-(w,h)，尺寸 1:1，只搬颜色。源是多重采样、目标是单采样。
+        // 所以这一步就是 MSAA resolve（把每个像素的多个 sample 合成一个）。
+        // 签名
+        // void glBlitFramebuffer(
+        //     GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1,   // 源矩形（像素，左下原点）
+        //     GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1,   // 目标矩形
+        //     GLbitfield mask,                                      // 搬哪些缓冲
+        //     GLenum filter);                                       // GL_NEAREST / GL_LINEAR
+        // mask 是 GL_COLOR_BUFFER_BIT / GL_DEPTH_BUFFER_BIT / GL_STENCIL_BUFFER_BIT 的组合。
+        // 当源是多重采样、目标是单采样（resolve）时，规范强制 filter 必须是 GL_NEAREST，写 GL_LINEAR 会报 GL_INVALID_OPERATION。
+        // 注意 resolve 的"平均"是硬件做的，不受这个 filter 影响；GL_NEAREST 只是表示"不额外做缩放插值"。
+        // 这里源和目标尺寸相同（1:1），本来也不需要缩放。
     }
+    // 把 READ 和 DRAW 两个绑定点都恢复成默认帧缓冲 0，避免影响后续代码。
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
     glutSwapBuffers(); // 双缓冲模式把"后缓冲"和"前缓冲"交换
@@ -930,7 +998,6 @@ int init_window(int argc, char **argv) {
     } else {
         strncpy(ifilename, argv[1], PATH_MAX);
     }
-    printf("ifilename = \"%s\"\n", ifilename);
 
     // 全局变量 mol
     mol = read_molecule(ifilename);
@@ -968,6 +1035,7 @@ int init_window(int argc, char **argv) {
     // 下面的注释是之前的用默认的 MSAA，但是 Windows 下 FreeGLUT 至少部分平台拿不到这个，
     // 所以放弃了下面这段代码，改用了 FBO 自己做 MSAA。
 
+    // 再次强调，这段注释了的代码已放弃，不要打开，已经改用 FBO 做了。
     // GLUT_MULTISAMPLE 是做抗锯齿，MSAA（多重采样抗锯齿），创建窗口时请求多重采样缓冲，也是最简单的抗锯齿：
     // 采样数由驱动决定（常见是 4x）
     // glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_MULTISAMPLE); // 只能做一次
@@ -990,7 +1058,12 @@ int init_window(int argc, char **argv) {
     glutSwapInterval(1);
 
     // 启用 MSAA：
-    // glEnable(GL_MULTISAMPLE);
+    // 光栅化时用不用这些采样点"——由 glEnable(GL_MULTISAMPLE) 控制
+    // 它只是个开关，不创建任何存储。
+    // 在核心 profile 的多样本缓冲里它默认就是 GL_TRUE，所以其实可有可无。
+    // 没有多样本存储时，它开了也没用（GL_SAMPLES=0 的情况）。
+    glEnable(GL_MULTISAMPLE);
+
     // 这里至少对当前 Windows 测试平台不生效，可能是 FreeGLUT 在 Windows 下没能拿到多重采样像素格式。
     // WSL2 里面反倒可以。后期可能得手动实现 FBO MSAA 来保证跨平台行为统一。换 GLFW 可能也可以解决问题。
     // FreeGLUT 手动设置采样数：

@@ -3,6 +3,7 @@
 // in：顶点属性，从VAO/VBO读取，每个顶点一个值
 // layout (location = x) 指的这个属性对应的GLSL哪个槽位，
 // 和 createVAO 里面 glVertexAttribPointer 的第一个参数 location 对应
+// 所有没写 layout(location=?) 的地方默认都是 location=0。
 // vec3 是三个float的向量。
 layout (location = 0) in vec3 a_pos; // 顶点的局部坐标
 layout (location = 1) in vec3 a_normal; // 顶点的局部法线
