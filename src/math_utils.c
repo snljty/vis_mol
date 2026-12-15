@@ -10,7 +10,7 @@
 // 最后一行当前3个元素为0时，相当于对最后一个元素做除法，坐标整体除以最后一个元素。
 // 当最后一行前3个元素不是0的时候，缩放比例和坐标位置有关，不同位置的点缩放比例不同，这相当于一个一般的射影变换。
 // 如果比如最后一行是(0, 0, -1, 0), w'只依赖于-z，就有近大远小的效果。
-// 当其为(a, b, c, d)并且a b c都不是0的时候，会产生复杂的透视扭曲，比如把一个正方体投影成任意斜视角的情况。a
+// 当其为(a, b, c, d)并且a b c都不是0的时候，会产生复杂的透视扭曲，比如把一个正方体投影成任意斜视角的情况。
 // 当最后一行最后一列为0时，原点(0, 0, 0, 1)会被映射到w=0，透视除法会得到无穷大，某个方向的点会消失在无穷远处。
 // 比如相机的位置，本来就不该被渲染，这是合理的。
 // 假设最初坐标是(x, y, z, 1)，映射到(x', y', z', w')，矩阵最后一行为(a, b, c, d)，那么
@@ -75,7 +75,7 @@ void mat4_set_perspective(float *m, float fov, float aspect, float near_, float 
     // 结合三者有
     // clip_y = (-z) * ndc_y = (-z) * proj_y / near * f 
     // = (-z) * y * (-near) / z / near * f = y * f
-    // 从而 f 就是 y 方向的缩放因子。x 方向同理，只不过相比y方向有一个比例aspect，相当于near平面投影范围内半宽度和板高度的比值。
+    // 从而 f 就是 y 方向的缩放因子。x 方向同理，只不过相比y方向有一个比例aspect，相当于near平面投影范围内半宽度和半高度的比值。
     // 因此 x 方向的缩放因子是 f / aspect。
     // ndc_y = y_proj / [near * tan(fov/2)] = y * (-near) / z / [near * tan(fov/2)]
     // 透视视锥（frustum）的 x 和 y 方向是关于视线（z 轴）对称的，所以x和y方向没有平移。
@@ -105,10 +105,10 @@ void mat4_set_perspective(float *m, float fov, float aspect, float near_, float 
 // 观察空间坐标到裁剪空间坐标用
 // 正交视角
 void mat4_set_orthographic(float *m, float left, float right, float bottom, float top, float near_, float far_) {
-    // 正交投影是射影的，没有仿射，最后一行矩阵是(0, 0, 0, 1)
+    // 正交投影是仿射的，没有射影，最后一行矩阵是(0, 0, 0, 1)
     // 因此后面透视除法什么都没变，相当于NDC就是clip,
     memset(m, 0, 16 * sizeof(float));
-    // scale, 把[left, right] * [bottom, top] * [-near, -far]之间的长方体映射到 [-1, 1]^3
+    // scale, 把[left, right] * [bottom, top] * [-far, -near]之间的长方体映射到 [-1, 1]^3
     mat4_get(m, 0, 0) =  2.0f / (right - left);
     mat4_get(m, 1, 1) =  2.0f / (top - bottom);
     mat4_get(m, 2, 2) = -2.0f / (far_ - near_);

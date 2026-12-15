@@ -78,7 +78,7 @@ inline float *atom_distance(Molecule *mol, unsigned int iatom, unsigned int jato
 
 
 void init_molecule(Molecule *mol) {
-    mol->natoms = 0u;;
+    mol->natoms = 0u;
     memset(mol->title, 0, BUFSIZ + 1);
     mol->elements = NULL;
     mol->atomic_indices = NULL;
@@ -1006,7 +1006,7 @@ void allocate_molecule_memory(Molecule *mol) {
     if (mol->distances) my_free(mol->distances);
     mol->distances = (float *)my_malloc(mol->natoms * mol->natoms * sizeof(float));
     if (!(mol->elements && mol->atomic_indices && mol->atomic_covalence_radius && 
-          mol->coordinates && mol->connections && mol->distances)) {
+          mol->atomic_weights && mol->coordinates && mol->connections && mol->distances)) {
           fprintf(stderr, "Error! Cannot allocate memory.\n");
           exit(EXIT_FAILURE);
     }

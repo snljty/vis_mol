@@ -93,7 +93,7 @@ Molecule *mol = NULL;
 // 全局变量：VAO、索引数量、着色器程序
 // init_scene 函数设置了它们的值，用来给 display 函数使用
 static GLuint sphere_VAO, cylinder_VAO; // 球和圆柱 VAO 的 handle 编号
-static int sphere_idx_count, cylinder_idx_count; // 球和圆柱的顶点个数，geometry.c 里面的函数计算他们的值
+static int sphere_idx_count, cylinder_idx_count; // 球和圆柱的顶点索引个数（每个顶点可能被多个三角形共用，索引多次），geometry.c 里面的函数计算他们的值
 static GLuint shader_program; // 着色器handle编号
 
 // 获取着色器中全局变量编号
@@ -168,7 +168,7 @@ static float mol_center[3] = {0.f, 0.f, 0.f};
 // 分子包围球半径，加载后算一次
 static float mol_radius = 1.0f;
 
-// 初始视角存档（双击中键恢复
+// 初始视角存档（双击中键恢复）
 static float saved_eye[3], saved_center[3], saved_up[3];
 static float saved_view_size;
 static bool saved_use_perspective;
@@ -314,7 +314,7 @@ static void create_msaa_framebuffer(int width, int height) {
     GLenum err = glGetError();
     if (err != GL_NO_ERROR) {
         fprintf(stderr, "MSAA color RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
-        return;
+        goto msaa_fallback;
     }
 
     // FBO 的颜色附件"槽位"之一。
@@ -332,6 +332,11 @@ static void create_msaa_framebuffer(int width, int height) {
     glBindRenderbuffer(GL_RENDERBUFFER, msaa_depth_rbo);
     // 保存一个 24 位的深度值，用于深度测试。光栅化阶段的深度测试自动写它。 
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
+    err = glGetError();
+    if (err != GL_NO_ERROR) {
+        fprintf(stderr, "MSAA color RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
+        goto msaa_fallback;
+    }
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
                               GL_RENDERBUFFER, msaa_depth_rbo);
 
@@ -339,11 +344,8 @@ static void create_msaa_framebuffer(int width, int height) {
     // RBO 没有自己的 status，只是通过下文查看了 RBO 真实值。
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        destroy_msaa_framebuffer();
-        msaa_width = width; msaa_height = height;   // 记下尺寸，避免每次 reshape 反复重试
         fprintf(stderr, "MSAA: framebuffer incomplete (0x%X), fallback\n", status);
-        return;
+        goto msaa_fallback;
     }
 
     // 驱动可能降级（请求 4x 实际给 2x），查真实值
@@ -355,6 +357,17 @@ static void create_msaa_framebuffer(int width, int height) {
     // 解绑 RBO 和 FBO
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return;
+
+msaa_fallback:
+    // 任何一步失败：解绑、删掉半成品 FBO/RBO，把 msaa_fbo 归 0（display 的判据），
+    // 并记下尺寸避免 reshape 反复重试。之后直接渲染默认帧缓冲。
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    destroy_msaa_framebuffer();
+    msaa_width = width;
+    msaa_height = height;
+    return;
 }
 
 // 之前有static void orbit_camera(const float *axis, float angle);和static void roll_camera(float angle);函数，
@@ -660,7 +673,7 @@ void display(void) {
     mat4_set_translation(T1, -mol_center[0], -mol_center[1], -mol_center[2]);
     mat4_set_translation(T2,  mol_center[0],  mol_center[1],  mol_center[2]);
     mat4_mul(M, T2, rot);        // M = T(center) · rot
-    mat4_mul(M, M, T1);          // M = T(center) · rot · T(−center)
+    mat4_rmul_inplace(M, T1);     // M = T(center) · rot · T(−center)
     mat4_rmul_inplace(view, M);  // view = look_at · M
 
     // 合并上传
@@ -997,12 +1010,13 @@ int init_window(int argc, char **argv) {
         }
     } else {
         strncpy(ifilename, argv[1], PATH_MAX);
+        ifilename[PATH_MAX] = '\0';
     }
 
     // 全局变量 mol
     mol = read_molecule(ifilename);
     if (!mol) {
-        fprintf(stderr, "Error! Cannot read molecule.\n");
+        fprintf(stderr, "Error! Cannot read molecule \"%s\".\n", ifilename);
         exit(EXIT_FAILURE);
     }
 
@@ -1065,7 +1079,7 @@ int init_window(int argc, char **argv) {
     glEnable(GL_MULTISAMPLE);
 
     // 这里至少对当前 Windows 测试平台不生效，可能是 FreeGLUT 在 Windows 下没能拿到多重采样像素格式。
-    // WSL2 里面反倒可以。后期可能得手动实现 FBO MSAA 来保证跨平台行为统一。换 GLFW 可能也可以解决问题。
+    // WSL2 里面反倒可以。只好手动实现 FBO MSAA 来保证跨平台行为统一。换 GLFW 可能也可以解决问题。
     // FreeGLUT 手动设置采样数：
     // glutInitDisplayString("rgba double depth>=24 samples>=8");
     // 请求 8x 不等于一定给 8x（硬件/驱动可能只给 4x 甚至不给）。建窗并 gladLoadGL() 之后立刻查：

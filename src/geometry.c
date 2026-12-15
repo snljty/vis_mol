@@ -142,7 +142,7 @@ int get_or_create_midpoint_index(edge_map **edges_ptr, float *verts, int *vert_i
 #else // HAVE_UTHASH
 void subdivide_icosphere_once(float **vertices, int *vertex_count,
                             GLuint **indices, int *index_count) {
-    // 这里只用排序+二分查找去重，理论复杂度从 O(N) 掉到 O(N log N)，但是不依赖于 Hash 库
+    // 这里只用排序+二分查找去重，理论复杂度从 O(N) 升到 O(N log N)，但是不依赖于 Hash 库
     float *verts_old = *vertices;
     int vert_count_old = *vertex_count;
     GLuint *idx_old = *indices;
@@ -554,7 +554,7 @@ void generate_cylinder(int sectors,
         float angle = j * sector_step;
         float x = cosf(angle);
         float z = sinf(angle);
-        // y是竖着向上的方向，所以x和z实际上是从从下往上才是二维的右手系，角度也得这么看。
+        // y是竖着向上的方向，所以x和z实际上是从下往上才是二维的右手系，角度也得这么看。
         // 下面，然后上面
         // 底部
         verts[v ++] = x; verts[v ++] = -half_height; verts[v ++] = z;
