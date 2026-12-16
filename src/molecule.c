@@ -127,6 +127,8 @@ Molecule *read_molecule(const char *ifilename) {
         return read_wfn(ifilename);
     } else if (!strcmp(pos, ".chg")) {
         return read_chg(ifilename);
+    } else if (!strcmp(pos, ".molden")) {
+        return read_molden(ifilename);
     } else {
         fprintf(stderr, "Error! The filename suffix cannot be understood.\n");
         exit(EXIT_FAILURE);
@@ -204,7 +206,7 @@ Molecule *read_xyz(const char *ifilename) {
         }
     }
     
-    for (unsigned iatom = 0u; iatom < mol->natoms; ++ iatom) {
+    for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
         if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%2s%g%g%g", 
             mol->elements[iatom], 
             atom_coord(mol, iatom), 
@@ -747,7 +749,7 @@ Molecule *read_wfn(const char *ifilename) {
 
     allocate_molecule_memory(mol);
 
-    for (unsigned iatom = 0u; iatom < mol->natoms; ++ iatom) {
+    for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
         if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%2s", mol->elements[iatom]) != 1) {
             fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
             exit(EXIT_FAILURE);
@@ -803,8 +805,7 @@ Molecule *read_chg(const char *ifilename) {
     fseek(ifile, 0, SEEK_SET);
     allocate_molecule_memory(mol);
 
-    const char *line_pos = NULL;
-    for (unsigned iatom = 0u; iatom < mol->natoms; ++ iatom) {
+    for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
         if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%2s%g%g%g", 
             mol->elements[iatom], 
             atom_coord(mol, iatom), 
@@ -814,6 +815,128 @@ Molecule *read_chg(const char *ifilename) {
             exit(EXIT_FAILURE);
         }
         set_atomic_properties(mol, iatom);
+    }
+
+    fclose(ifile);
+    ifile = NULL;
+
+    return mol;
+}
+
+Molecule *read_molden(const char *ifilename) {
+    // check file availablility
+    if (!ifilename) {
+        fprintf(stderr, "Error! The filename suffix should be \".molden\".\n");
+        exit(EXIT_FAILURE);
+    }
+    const char *pos = strrchr(ifilename, '.');
+    if (!pos || strcmp(pos, ".molden")) {
+        fprintf(stderr, "Error! The filename suffix should be \".molden\".\n");
+        exit(EXIT_FAILURE);
+    }
+    FILE *ifile = fopen(ifilename, "r");
+    if (!ifile) {
+        fprintf(stderr, "Error! Cannot open \"%s\" for reading.\n", ifilename);
+        exit(EXIT_FAILURE);
+    }
+
+    const float Angstrom_per_Bohr = 0.52917721092f;
+
+    Molecule *mol = new_molecule();
+
+    char line[BUFSIZ + 1] = "";
+
+    if (!fgets(line, BUFSIZ, ifile) || ! strstr(line, "[Molden Format]")) {
+        fprintf(stderr, "Error! Not a valid .molden format.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    bool found_label = false;
+    while (fgets(line, BUFSIZ, ifile)) {
+        if (strstr(line, "[Atoms]")) {
+            found_label = true;
+            break;
+        }
+    }
+    if (!found_label) {
+        fprintf(stderr, "Error! Cannot find coordinates.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    mol->natoms = 0u;
+    nullify_molecule(mol);
+    while (fgets(line, BUFSIZ, ifile)) {
+        if (is_line_blank(line) || strchr(line, '[')) break;
+        ++ mol->natoms;
+    }
+
+    fseek(ifile, 0, SEEK_SET);
+    allocate_molecule_memory(mol);
+
+    found_label = false;
+    while (fgets(line, BUFSIZ, ifile)) {
+        if (strstr(line, "[Cell]")) {
+            found_label = true;
+            break;
+        }
+    }
+
+    if (found_label) {
+        while (fgets(line, BUFSIZ, ifile)) {
+            if (is_line_blank(line) || strchr(line, '[')) break;
+            ++ mol->ndim;
+        }
+    }
+
+    fseek(ifile, 0, SEEK_SET);
+    
+    unsigned int ibox = 0u;
+    while (fgets(line, BUFSIZ, ifile)) {
+        if (strstr(line, "[Title]")) {
+            if (!fgets(mol->title, BUFSIZ, ifile)) {
+                fprintf(stderr, "Error! Cannot read title.\n");
+                exit(EXIT_FAILURE);
+            }
+        } else if (strstr(line, "[Atoms]")) {
+            unsigned int atomic_index = 0u;
+            unsigned int current_index = 0u;
+            for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
+                if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%2s%u%u%g%g%g", 
+                    mol->elements[iatom], 
+                    &current_index, 
+                    &atomic_index, 
+                    atom_coord(mol, iatom), 
+                    atom_coord(mol, iatom) + 1, 
+                    atom_coord(mol, iatom) + 2) != 6 || current_index != iatom + 1) {
+                    fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
+                    exit(EXIT_FAILURE);
+                }
+                set_atomic_properties(mol, iatom);
+                if (mol->atomic_indices[iatom] != atomic_index) {
+                    fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
+                    exit(EXIT_FAILURE);
+                }
+            }
+        } else if (strstr(line, "[Cell]")) {
+            float coord[3];
+            for (unsigned int idim = 0u; idim < mol->ndim; ++ idim) {
+                if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%g%g%g", 
+                    coord, coord + 1, coord + 2) != 3) {
+                    fprintf(stderr, "Error! Cannot read box vector %u.\n", idim + 1);
+                    exit(EXIT_FAILURE);
+                }
+                memcpy(mol->box + 3 * idim, coord, 3 * sizeof(float));
+            }
+        }
+    }
+
+    for (unsigned int i = 0u; i < mol->natoms * 3; ++ i) {
+        mol->coordinates[i] *= Angstrom_per_Bohr;
+    }
+    if (mol->ndim) {
+        for (unsigned int i = 0u; i < 9u; ++ i) {
+            mol->box[i] *= Angstrom_per_Bohr;
+        }
     }
 
     fclose(ifile);
