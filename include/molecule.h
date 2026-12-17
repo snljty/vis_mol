@@ -81,6 +81,8 @@ Molecule *read_chg(const char *ifilename);
 
 Molecule *read_molden(const char *ifilename);
 
+Molecule *read_cub(const char *ifilename);
+
 Molecule *read_molecule(const char *ifilename);
 
 void destroy_molecule(Molecule *mol);

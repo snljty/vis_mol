@@ -129,6 +129,8 @@ Molecule *read_molecule(const char *ifilename) {
         return read_chg(ifilename);
     } else if (!strcmp(pos, ".molden")) {
         return read_molden(ifilename);
+    } else if (!strcmp(pos, ".cub") || !strcmp(pos, ".cube")) {
+        return read_cub(ifilename);
     } else {
         fprintf(stderr, "Error! The filename suffix cannot be understood.\n");
         exit(EXIT_FAILURE);
@@ -325,7 +327,7 @@ Molecule *read_gjf(const char *ifilename) {
     char name[3];
     float coord[3];
     unsigned int iatom = 0u;
-    unsigned int ibox = 0u;
+    unsigned int idim = 0u;
     while (fgets(line, BUFSIZ, ifile)) {
         if (is_line_blank(line)) break;
         if (sscanf(line, "%2s%g%g%g", name, coord, coord + 1, coord + 2) != 4) {
@@ -342,19 +344,19 @@ Molecule *read_gjf(const char *ifilename) {
             memcpy(atom_coord(mol, iatom), coord, 3 * sizeof(float));
             ++ iatom;
         } else {
-            if (ibox >= 3u) {
+            if (idim >= 3u) {
                 fprintf(stderr, "Error! Dimension of box is too large.\n");
                 exit(EXIT_FAILURE);
             }
-            memcpy(mol->box + ibox * 3, coord, 3 * sizeof(float));
-            ++ ibox;
+            memcpy(mol->box + idim * 3, coord, 3 * sizeof(float));
+            ++ idim;
         }
     }
     if (iatom != mol->natoms) {
         fprintf(stderr, "Error! Missing atoms.\n");
         exit(EXIT_FAILURE);
     }
-    mol->ndim = ibox;
+    mol->ndim = idim;
 
     fclose(ifile);
     ifile = NULL;
@@ -445,7 +447,7 @@ Molecule *read_out(const char *ifilename) {
             int index;
             float coord[3];
             unsigned int iatom = 0u;
-            unsigned int ibox = 0u;
+            unsigned int idim = 0u;
             while (fgets(line, BUFSIZ, ifile)) {
                 if (strstr(line, "--------")) break;
                 if (sscanf(line, "%*d%d%*d%g%g%g", 
@@ -467,19 +469,19 @@ Molecule *read_out(const char *ifilename) {
                     memcpy(atom_coord(mol, iatom), coord, 3 * sizeof(float));
                     ++ iatom;
                 } else {
-                    if (ibox >= 3u) {
+                    if (idim >= 3u) {
                         fprintf(stderr, "Error! Dimension of box is too large.\n");
                         exit(EXIT_FAILURE);
                     }
-                    memcpy(mol->box + ibox * 3, coord, 3 * sizeof(float));
-                    ++ ibox;
+                    memcpy(mol->box + idim * 3, coord, 3 * sizeof(float));
+                    ++ idim;
                 }
             }
             if (iatom != mol->natoms) {
                 fprintf(stderr, "Error! Missing atoms.\n");
                 exit(EXIT_FAILURE);
             }
-            mol->ndim = ibox;
+            mol->ndim = idim;
         }
     }
 
@@ -718,6 +720,12 @@ Molecule *read_wfn(const char *ifilename) {
         fprintf(stderr, "Error! Cannot read title line.\n");
         exit(EXIT_FAILURE);
     }
+    size_t title_len = strlen(mol->title);
+    if (title_len) {
+        if (mol->title[title_len - 1] == '\n') {
+            mol->title[-- title_len] = '\0';
+        }
+    }
 
     if (!fgets(line, BUFSIZ, ifile)) {
         fprintf(stderr, "Error! Cannot read amount of atoms.\n");
@@ -890,12 +898,18 @@ Molecule *read_molden(const char *ifilename) {
 
     fseek(ifile, 0, SEEK_SET);
     
-    unsigned int ibox = 0u;
+    unsigned int idim = 0u;
     while (fgets(line, BUFSIZ, ifile)) {
         if (strstr(line, "[Title]")) {
             if (!fgets(mol->title, BUFSIZ, ifile)) {
                 fprintf(stderr, "Error! Cannot read title.\n");
                 exit(EXIT_FAILURE);
+            }
+            size_t title_len = strlen(mol->title);
+            if (title_len) {
+                if (mol->title[title_len - 1] == '\n') {
+                    mol->title[-- title_len] = '\0';
+                }
             }
         } else if (strstr(line, "[Atoms]")) {
             unsigned int atomic_index = 0u;
@@ -928,6 +942,100 @@ Molecule *read_molden(const char *ifilename) {
                 memcpy(mol->box + 3 * idim, coord, 3 * sizeof(float));
             }
         }
+    }
+
+    for (unsigned int i = 0u; i < mol->natoms * 3; ++ i) {
+        mol->coordinates[i] *= Angstrom_per_Bohr;
+    }
+    if (mol->ndim) {
+        for (unsigned int i = 0u; i < 9u; ++ i) {
+            mol->box[i] *= Angstrom_per_Bohr;
+        }
+    }
+
+    fclose(ifile);
+    ifile = NULL;
+
+    return mol;
+}
+
+Molecule *read_cub(const char *ifilename) {
+    // check file availablility
+    if (!ifilename) {
+        fprintf(stderr, "Error! The filename suffix should be \".cub\" or \".cube\".\n");
+        exit(EXIT_FAILURE);
+    }
+    const char *pos = strrchr(ifilename, '.');
+    if (!pos || (strcmp(pos, ".cub") && strcmp(pos, ".cube"))) {
+        fprintf(stderr, "Error! The filename suffix should be \".cub\" or \".cube\".\n");
+        exit(EXIT_FAILURE);
+    }
+    FILE *ifile = fopen(ifilename, "r");
+    if (!ifile) {
+        fprintf(stderr, "Error! Cannot open \"%s\" for reading.\n", ifilename);
+        exit(EXIT_FAILURE);
+    }
+
+    const float Angstrom_per_Bohr = 0.52917721092f;
+
+    Molecule *mol = new_molecule();
+
+    char line[BUFSIZ + 1] = "";
+    mol->natoms = 0u;
+    nullify_molecule(mol);
+
+    if (!fgets(mol->title, BUFSIZ, ifile)) {
+        fprintf(stderr, "Error! Cannot read title.\n");
+        exit(EXIT_FAILURE);
+    }
+    size_t title_len = strlen(mol->title);
+    if (title_len) {
+        if (mol->title[title_len - 1] == '\n') {
+            mol->title[-- title_len] = '\0';
+        }
+    }
+
+    if (!fgets(line, BUFSIZ, ifile)) {
+        fprintf(stderr, "Error! Cannot read title.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    int natoms_signed = 0;
+    if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%d", &natoms_signed) != 1) {
+        fprintf(stderr, "Error! Cannot read amount of atoms.\n");
+        exit(EXIT_FAILURE);
+    }
+
+    mol->natoms = natoms_signed > 0 ? (unsigned int)natoms_signed : (unsigned int)(- natoms_signed);
+
+    allocate_molecule_memory(mol);
+
+    mol->ndim = 3u;
+    float coord[3];
+    unsigned int npoints[3];
+    for (unsigned int idim = 0u; idim < mol->ndim; ++ idim) {
+        if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%u%g%g%g", 
+            npoints + idim, coord, coord + 1, coord + 2) != 4) {
+            fprintf(stderr, "Error! Cannot read box vector %u.\n", idim + 1);
+            exit(EXIT_FAILURE);
+        }
+        memcpy(mol->box + 3 * idim, coord, 3 * sizeof(float));
+    }
+
+    unsigned int atomic_index = 0u;
+    float atom_index_real = 0.f;
+    for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
+        if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%u%g%g%g%g", 
+            &atomic_index, 
+            &atom_index_real, 
+            atom_coord(mol, iatom), 
+            atom_coord(mol, iatom) + 1, 
+            atom_coord(mol, iatom) + 2) != 5) {
+            fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
+            exit(EXIT_FAILURE);
+        }
+        strcpy(mol->elements[iatom], elements_list[atomic_index]);
+        set_atomic_properties(mol, iatom);
     }
 
     for (unsigned int i = 0u; i < mol->natoms * 3; ++ i) {
@@ -1103,9 +1211,9 @@ void print_intramolecular_connectivity(Molecule *mol) {
 
 void print_box(Molecule *mol) {
     if (mol->ndim) {
-        for (unsigned int ibox = 0u; ibox < 3u; ++ ibox) {
+        for (unsigned int idim = 0u; idim < 3u; ++ idim) {
             for (unsigned int jbox = 0u; jbox < 3u; ++ jbox) {
-                printf("    %13.10f", mol->box[ibox * 3 + jbox]);
+                printf("    %13.10f", mol->box[idim * 3 + jbox]);
             }
             printf("\n");
         }
