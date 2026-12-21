@@ -41,37 +41,20 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 # ========== 查找 OpenGL ==========
 find_package(OpenGL REQUIRED)
-if(OpenGL_FOUND)
-    message(STATUS "OpenGL found: OpenGL::GL")
-else()
-    message(FATAL_ERROR "OpenGL not found.")
-endif()
+message(STATUS "OpenGL found: OpenGL::GL")
 
-# ========== 查找 FreeGLUT ==========
-find_package(FreeGLUT CONFIG REQUIRED)
-option(USE_STATIC_FREEGLUT "Use static FreeGLUT library instead of shared" ON)
-if(USE_STATIC_FREEGLUT)
-    set(FreeGLUT_LIBS FreeGLUT::freeglut_static)
-    message(STATUS "USE_STATIC_FREEGLUT: ON")
-else()
-    set(FreeGLUT_LIBS FreeGLUT::freeglut)
-    message(STATUS "USE_STATIC_FREEGLUT: OFF")
-endif()
-if(FreeGLUT_FOUND)
-    message(STATUS "FreeGLUT found: ${FreeGLUT_LIBS}")
-else()
-    message(FATAL_ERROR "FreeGLUT not found.")
-endif()
+# ========== 查找 GLFW ==========
+find_package(glfw3 CONFIG REQUIRED)
+
+# glfw3Targets.cmake 里的 INTERFACE_LINK_LIBRARIES 引用了 Threads::Threads，
+# 但 glfw3Config.cmake 没有 find_dependency(Threads)，所以要自己找一下，
+# 否则配置阶段会报 "target glfw links to target Threads::Threads but the target was not found"
+find_package(Threads REQUIRED)
+message(STATUS "GLFW found: glfw")
 
 # ========== 查找 GLAD ==========
 find_package(GLAD CONFIG REQUIRED)
 message(STATUS "GLAD found: GLAD")
-
-# ========== 平台相关链接库 ==========
-if(WIN32)
-    # FreeGLUT 的 glutGet(GLUT_ELAPSED_TIME) 在 Windows 上是 timeGetTime()，来自 winmm
-    set(PLATFORM_LIBS winmm)
-endif()
 
 # ========== 着色器头文件生成 ==========
 file(GLOB SHADER_SOURCES ${CMAKE_SOURCE_DIR}/shaders/*)
@@ -101,6 +84,9 @@ if(WIN32)
     set(APP_WIN32 WIN32)
 endif()
 add_executable(${PROJECT_NAME} ${APP_WIN32} ${MAIN_SOURCES})
+
+# 加一条编译定义，让 GLFW 不要自己 include 系统 OpenGL 头，统一用 GLAD
+target_compile_definitions(${PROJECT_NAME} PRIVATE GLFW_INCLUDE_NONE)
 
 # ========== 查找 UTHash（可选依赖） ==========
 find_path(UTHASH_INCLUDE_DIR uthash.h PATH_SUFFIXES src)
@@ -143,7 +129,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # 链接库
 target_link_libraries(${PROJECT_NAME} PRIVATE 
     OpenGL::GL
-    ${FreeGLUT_LIBS}
+    glfw
     GLAD
     ${PLATFORM_LIBS}
     ${CMAKE_DL_LIBS} # 为了 Linux 下静态库 GLAD。 Windows 下此变量为空
