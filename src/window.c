@@ -1030,46 +1030,44 @@ int init_window(int argc, char **argv) {
     destroy_elements_hash_table();
     #endif
 
-    // 在 OpenGL 部分必须第一个被整个程序调用，初始化GLUT库本身
-    glutInit(&argc, argv);
+    // 在 OpenGL 部分必须第一个被整个程序调用，初始化 GLFW 库本身（取代 glutInit）
+    if (!glfwInit()) {
+        fprintf(stderr, "Failed to initialize GLFW\n");
+        return -1;
+    }
 
     // 配置，顺序可换，要在建立窗口前
-    glutInitContextVersion(3, 3); // 请求 OpenGL 3.3
-    // OpenGL 3.0 开始标记固定管线弃用，3.1 彻底移除固定管线，引发大量开发者不满
-    // 3.2 妥协引入了核心模式，无固定管线，但是兼容模式仍然支持固定管线。
-    // 3.3 延续双模式，GLSL 330 成为了教程标准。
-    // OpenGL 3.3 是核心模式可编程管线的起点，核心模式完全移除了固定管线。
-    // 只启用核心模式
-    glutInitContextProfile(GLUT_CORE_PROFILE);   // 核心模式，只保留可编程管线，放弃对旧的固定管线兼容
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3); // 请求 OpenGL 3.3
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE); // 核心模式，只保留可编程管线，放弃对旧的固定管线兼容
+    // macOS 上还要求 forward compatible，Windows 不需要：
+    // glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 
-    // GLUT_DOUBLE 是双缓冲，后缓冲一帧绘制完后和前缓冲交换，一帧完整显示
-    // GLUT_RGB 是用RGB/RGBA 色彩模式，唯一合理的选择。如果要支持透明度通道，用RGBA
-    // 相比于老旧早已淘汰的索引颜色模式（调色板模式，每个像素存一个调色板索引）
-    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH);
-    // 下面的注释是之前的用默认的 MSAA，但是 Windows 下 FreeGLUT 至少部分平台拿不到这个，
-    // 所以放弃了下面这段代码，改用了 FBO 自己做 MSAA。
+    // 原来 glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH) 的等价物：
+    // GLFW 默认就是双缓冲、8 位 RGBA、24 位深度，不用额外设置。
+    // 想显式写也可以：glfwWindowHint(GLFW_DEPTH_BITS, 24);
 
-    // 再次强调，这段注释了的代码已放弃，不要打开，已经改用 FBO 做了。
-    // GLUT_MULTISAMPLE 是做抗锯齿，MSAA（多重采样抗锯齿），创建窗口时请求多重采样缓冲，也是最简单的抗锯齿：
-    // 采样数由驱动决定（常见是 4x）
-    // glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH | GLUT_MULTISAMPLE); // 只能做一次
-    // 改用 display string 请求采样数可能更可靠。
-    // glutInitDisplayString("rgba double depth>=24 samples=4");
-
-    // 设置窗口尺寸
-    glutInitWindowSize(win_width, win_height);
-
-    // 创建窗口。 glutInitDisplayMode 等必须先于它。
-    glutCreateWindow(ifilename);
+    // 创建窗口和 OpenGL 上下文（取代 glutInitWindowSize + glutCreateWindow）
+    window = glfwCreateWindow(win_width, win_height, ifilename, NULL, NULL);
+    if (!window) {
+        fprintf(stderr, "Failed to create GLFW window\n");
+        glfwTerminate();
+        return -1;
+    }
+    glfwMakeContextCurrent(window); // 这一步不能忘，下面 GLAD 加载和 GL 调用都靠它
 
     // 加载 OpenGL 函数（必须在创建窗口之后，需要OpenGL上下文）
-    if (!gladLoadGL()) {
+    // 原来是 GLUT 提供的 gladLoadGL()；现在把 GLFW 的 getprocaddress 给 GLAD
+    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
         fprintf(stderr, "Failed to initialize GLAD\n");
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        window = NULL;
         return -1;
     }
 
     // 开启垂直同步 VSync，帧率与显示器刷新率同步，避免帧率高于显示器刷新率造成计算浪费。
-    glutSwapInterval(1);
+    glfwSwapInterval(1);
 
     // 启用 MSAA：
     // 光栅化时用不用这些采样点"——由 glEnable(GL_MULTISAMPLE) 控制
@@ -1110,6 +1108,12 @@ int init_window(int argc, char **argv) {
     // 通常用于深度缓冲（和模板缓冲），因为它们的值不需要回读（只用于测试）。
     // 不能直接采样纹理，只能渲染用。
     // 另一种是纹理，纹理也可以当 FBO 的颜色附件，这样渲染结果可以采样（用于后处理）。
+
+    // GLFW 不会自动调用 resize 回调，第一次要手动把 framebuffer 尺寸送进 reshape；
+    // 顺便把 win_width/win_height 设成像素尺寸（HiDPI 下和 window size 不同）。
+    int fb_width, fb_height;
+    glfwGetFramebufferSize(window, &fb_width, &fb_height);
+    reshape(fb_width, fb_height);
 
     return 0;
 }
