@@ -316,6 +316,13 @@ static void create_msaa_framebuffer(int width, int height) {
     // 绑定到 GL_RENDERBUFFER 这个目标上
     glBindRenderbuffer(GL_RENDERBUFFER, msaa_color_rbo);
 
+    // 先检查到此为止有没有错。
+    GLenum err = GL_NO_ERROR;
+    if ((err = glGetError()) != GL_NO_ERROR) {
+        fprintf(stderr, "MSAA GL failed brefore RBO/FBO (0x%X)\n", err);
+        goto msaa_fallback;
+    }
+
     // GL_RGB8：R/G/B 各 8 位，无 alpha，24 bit/像素；
     // GL_RGBA16F：每通道 16 位浮点（HDR 用）；
     // GL_SRGB8_ALPHA8：sRGB 编码的 RGBA8（做 gamma 正确时用）。
@@ -323,8 +330,7 @@ static void create_msaa_framebuffer(int width, int height) {
     // 这行执行后才真正占显存；前面的 glGen 只是名字。Multisample 版本是关键——普通 glRenderbufferStorage 只能分配单采样存储。
     // 这里 samples 控制创建 ?x 多重采样缓冲。下面深度同。
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, width, height);
-    GLenum err = glGetError();
-    if (err != GL_NO_ERROR) {
+    if ((err = glGetError()) != GL_NO_ERROR) {
         fprintf(stderr, "MSAA color RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
         goto msaa_fallback;
     }
@@ -344,8 +350,7 @@ static void create_msaa_framebuffer(int width, int height) {
     glBindRenderbuffer(GL_RENDERBUFFER, msaa_depth_rbo);
     // 保存一个 24 位的深度值，用于深度测试。光栅化阶段的深度测试自动写它。 
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
-    err = glGetError();
-    if (err != GL_NO_ERROR) {
+    if ((err = glGetError()) != GL_NO_ERROR) {
         fprintf(stderr, "MSAA depth RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
         goto msaa_fallback;
     }
