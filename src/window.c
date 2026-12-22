@@ -1033,13 +1033,15 @@ int init_window(int argc, char **argv) {
     // 在 OpenGL 部分必须第一个被整个程序调用，初始化 GLFW 库本身（取代 glutInit）
     if (!glfwInit()) {
         fprintf(stderr, "Failed to initialize GLFW\n");
-        return -1;
+        exit(EXIT_FAILURE);
     }
 
     // 配置，顺序可换，要在建立窗口前
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3); // 请求 OpenGL 3.3
+    // 请求 OpenGL 3.3
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE); // 核心模式，只保留可编程管线，放弃对旧的固定管线兼容
+    // 核心模式，只保留可编程管线，放弃对旧的固定管线兼容
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     // macOS 上还要求 forward compatible，Windows 不需要：
     // glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 
@@ -1048,22 +1050,44 @@ int init_window(int argc, char **argv) {
     // 想显式写也可以：glfwWindowHint(GLFW_DEPTH_BITS, 24);
 
     // 创建窗口和 OpenGL 上下文（取代 glutInitWindowSize + glutCreateWindow）
+    // glfwCreateWindow 签名
+    // GLFWwindow *glfwCreateWindow(int width, int height,
+                             // const char *title,
+                             // GLFWmonitor *monitor,
+                             // GLFWwindow *share);
+    // monitor: NULL = 普通窗口（windowed）。非 NULL = 在该显示器上全屏，此时 width/height 会被忽略，用显示器当前视频模式。
+    // share：NULL = 不共享；否则传另一个 GLFW 窗口的指针，新窗口的 OpenGL 上下文会与它的共享（textures、buffers、shaders 等）。
+    // 这里只有一个窗口，填 NULL。
     window = glfwCreateWindow(win_width, win_height, ifilename, NULL, NULL);
     if (!window) {
         fprintf(stderr, "Failed to create GLFW window\n");
         glfwTerminate();
-        return -1;
+        exit(EXIT_FAILURE);
     }
     glfwMakeContextCurrent(window); // 这一步不能忘，下面 GLAD 加载和 GL 调用都靠它
 
     // 加载 OpenGL 函数（必须在创建窗口之后，需要OpenGL上下文）
-    // 原来是 GLUT 提供的 gladLoadGL()；现在把 GLFW 的 getprocaddress 给 GLAD
+    // 原来是 GLUT 提供的 gladLoadGL()；现在把 GLFW 的 getprocaddress 给 GLAD。
+    // typedef void *(*GLADloadproc)(const char *name);
+    // GLFWglproc glfwGetProcAddress(const char *procname); 是 GLFW 声明的函数。
+
+    // typedef void (*GLFWglproc)(void);
+    // 用来问"当前 OpenGL 上下文里叫这个名字的函数在哪"。必须在有 current context 之后调用。
+    // glfwGetProcAddress 接收一个 glfwGetProcAddress 接收一个函数名字符串，返回一个函数。
+    // 签名上看，返回的函数不接受任何参数，也不返回任何值。
+    // 但是这只是一种统一的“函数地址容器”占位类型，不是在描述查到的那个函数的真实签名。
+    // 使用方法类似
+    // GLFWglproc p = glfwGetProcAddress("glGenBuffers");
+    // PFNGLGENBUFFERSPROC f = (PFNGLGENBUFFERSPROC)p;   // 正确的签名
+    // f(1, &buf); // 现在才能这么调
+    // gladLoadGL() 是 GLAD 自己编好的"平台专用加载器"（GLUT 环境下它能自己找到 GL 入口）。
+    // 换成 GLFW 后，直接把 GLFW 的 glfwGetProcAddress 交给 GLAD 最标准
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
         fprintf(stderr, "Failed to initialize GLAD\n");
         glfwDestroyWindow(window);
         glfwTerminate();
         window = NULL;
-        return -1;
+        exit(EXIT_FAILURE);
     }
 
     // 开启垂直同步 VSync，帧率与显示器刷新率同步，避免帧率高于显示器刷新率造成计算浪费。
