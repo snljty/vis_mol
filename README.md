@@ -2,7 +2,7 @@
 C 语言的简易分子可视化程序。
 除了几行着色器代码的 GLSL，整个程序由纯 C 语言构成。
 
-支持 Gaussian 的.gjf、.out、.fch 格式和标准的 .xyz、.wfn、.chg 格式。
+支持 Gaussian 的.gjf、.out、.fch、.wfn、.cub 格式和标准的 .xyz、.chg 和 .molden 格式。目前只支持读分子信息。
 
 编译使用了 FreeGLUT 作为 GLUT 库用来处理窗口、事件响应、OpenGL 上下文、双缓冲交换、事件循环等，默认静态链接。如果动态链接，运行时候需要 GNU 编译器编译的 libfreeglut.dll。
 FreeGLUT 库可以从 [FreeGLUT](https://freeglut.sourceforge.net/ "FreeGLUT") 下载并自行编译。

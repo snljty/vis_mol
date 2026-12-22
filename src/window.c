@@ -334,7 +334,7 @@ static void create_msaa_framebuffer(int width, int height) {
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
     err = glGetError();
     if (err != GL_NO_ERROR) {
-        fprintf(stderr, "MSAA color RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
+        fprintf(stderr, "MSAA depth RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
         goto msaa_fallback;
     }
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
@@ -534,6 +534,58 @@ static void motion_func(int x, int y) {
     }
     glutPostRedisplay();
 }
+
+// 窗口大小变化回调
+static void reshape_func(int w, int h) {
+    // 防止窗口被最小化时候渲染异常和aspect的除以0风险
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+
+    win_width  = w;
+    win_height = h;
+    glViewport(0, 0, w, h); // 左下角x y坐标、宽度和高度
+
+    // 如果窗口尺寸变了，MSAA FBO 也要重建（尺寸相同就跳过，避免拖动窗口时反复重建）
+    if (w != msaa_width || h != msaa_height) {
+        create_msaa_framebuffer(w, h);
+    }
+}
+
+// 键盘回调（ESC 退出）
+static void keyboard_func(unsigned char key, int x, int y) {
+    (void)x;
+    (void)y;
+    float clip_step = 0.1f * mol_radius;   // 每次调整 0.1 个分子半径
+    float max_clip_far_offset; // 避免把远裁平面推的太远
+    switch (key) {
+    case 0x1B: exit(EXIT_SUCCESS); break;  // ESC
+    case 'v': // v 切换正交/透视
+        use_perspective = !use_perspective;
+        glutPostRedisplay();
+        break;
+    case '[': // 近裁剪面偏移朝相机靠近（切得更少）
+        clip_near_offset -= clip_step;
+        glutPostRedisplay();
+        break;
+    case ']': // 近裁剪面偏移推远（切入分子看内部）
+        clip_near_offset += clip_step; 
+        glutPostRedisplay();
+        break;
+    case '{': // 远裁剪面偏移拉近
+        clip_far_offset -= clip_step;
+        glutPostRedisplay();
+        break;
+    case '}': // 远裁剪面偏移推远
+        clip_far_offset += clip_step;
+        max_clip_far_offset = clip_near_offset + 10.0f * mol_radius;
+        if (clip_far_offset > max_clip_far_offset) clip_far_offset = max_clip_far_offset;
+        glutPostRedisplay();
+        break;
+    default:
+        break;
+    }
+}
+
 
 // 创建 VAO（包含 VBO 和 EBO）
 GLuint create_VAO(float *vertices, int vertex_count,
@@ -1208,62 +1260,11 @@ void init_scene(void) {
     create_msaa_framebuffer(win_width, win_height);
 }
 
-// 窗口大小变化回调
-void reshape(int w, int h) {
-    // 防止窗口被最小化时候渲染异常和aspect的除以0风险
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
-
-    win_width  = w;
-    win_height = h;
-    glViewport(0, 0, w, h); // 左下角x y坐标、宽度和高度
-
-    // 如果窗口尺寸变了，MSAA FBO 也要重建（尺寸相同就跳过，避免拖动窗口时反复重建）
-    if (w != msaa_width || h != msaa_height) {
-        create_msaa_framebuffer(w, h);
-    }
-}
-
-// 键盘回调（ESC 退出）
-void keyboard(unsigned char key, int x, int y) {
-    (void)x;
-    (void)y;
-    float clip_step = 0.1f * mol_radius;   // 每次调整 0.1 个分子半径
-    float max_clip_far_offset; // 避免把远裁平面推的太远
-    switch (key) {
-    case 0x1B: exit(EXIT_SUCCESS); break;  // ESC
-    case 'v': // v 切换正交/透视
-        use_perspective = !use_perspective;
-        glutPostRedisplay();
-        break;
-    case '[': // 近裁剪面偏移朝相机靠近（切得更少）
-        clip_near_offset -= clip_step;
-        glutPostRedisplay();
-        break;
-    case ']': // 近裁剪面偏移推远（切入分子看内部）
-        clip_near_offset += clip_step; 
-        glutPostRedisplay();
-        break;
-    case '{': // 远裁剪面偏移拉近
-        clip_far_offset -= clip_step;
-        glutPostRedisplay();
-        break;
-    case '}': // 远裁剪面偏移推远
-        clip_far_offset += clip_step;
-        max_clip_far_offset = clip_near_offset + 10.0f * mol_radius;
-        if (clip_far_offset > max_clip_far_offset) clip_far_offset = max_clip_far_offset;
-        glutPostRedisplay();
-        break;
-    default:
-        break;
-    }
-}
-
 // 注册回调
 void register_callbacks(void) {
     glutDisplayFunc(display);
-    glutReshapeFunc(reshape);
-    glutKeyboardFunc(keyboard);
+    glutReshapeFunc(reshape_func);
+    glutKeyboardFunc(keyboard_func);
     glutMouseFunc(mouse_func);
     glutMotionFunc(motion_func);
     glutMouseWheelFunc(mouse_wheel_func);

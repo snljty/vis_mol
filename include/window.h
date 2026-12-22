@@ -35,12 +35,6 @@ int init_window(int argc, char **argv);
 // 显示回调（每帧渲染）
 void display(void);
 
-// 窗口大小变化回调
-void reshape(int w, int h);
-
-// 键盘回调（ESC 退出）
-void keyboard(unsigned char key, int x, int y);
-
 // 注册回调（由 main 调用）
 void register_callbacks(void);
 
