@@ -14,7 +14,7 @@
 // GLFW 窗口对象，在 window.c 中定义
 extern GLFWwindow *window;
 
-// 着色器代码，在shader.h中直接引用
+// 着色器代码，在 shader.c 中直接引用对应的头文件
 extern const char vertex_shader_source[];
 extern const char fragment_shader_source[];
 

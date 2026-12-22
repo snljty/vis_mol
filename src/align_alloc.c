@@ -1,5 +1,7 @@
 #include "align_alloc.h"
 
+static const size_t SIMD_alignment = 64llu; // AVX512
+
 static inline int is_pow_of_2(size_t x) {
     return x && ((x & (x - 1)) == 0);
 }
@@ -30,10 +32,13 @@ void *my_malloc(size_t nbytes) {
 
     *((void **)aligned - 1) = raw;
 
-    return (void *)aligned;
+    void *ret = (void *)aligned;
+    memset(ret, 0, nbytes);
+
+    return ret;
 }
 #else
-void *my_malloc(size_t nbytes) {return malloc(nbytes);}
+void *my_malloc(size_t nbytes) {void *ret = malloc(nbytes); memset(ret, 0, nbytes); return ret;}
 #endif
 
 #ifdef USE_ALIGN_ALLOC

@@ -57,7 +57,7 @@ find_package(GLAD CONFIG REQUIRED)
 message(STATUS "GLAD found: GLAD")
 
 # ========== 着色器头文件生成 ==========
-file(GLOB SHADER_SOURCES ${CMAKE_SOURCE_DIR}/shaders/*)
+file(GLOB SHADER_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/shaders/*)
 # 生成对应的输出头文件列表（使用绝对路径，避免 CMake 路径混淆）
 foreach(shader ${SHADER_SOURCES})
     get_filename_component(name ${shader} NAME)
@@ -65,7 +65,7 @@ foreach(shader ${SHADER_SOURCES})
 endforeach()
 
 # 构建 embed_shaders 工具
-file(GLOB TOOLS_SOURCES ${CMAKE_SOURCE_DIR}/tools/src/*.c)
+file(GLOB TOOLS_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tools/src/*.c)
 add_executable(embed_shaders ${TOOLS_SOURCES})
 target_include_directories(embed_shaders PRIVATE ${CMAKE_SOURCE_DIR}/tools/include)
 
@@ -79,7 +79,7 @@ add_custom_command(
 )
 
 # ========== 主程序 ==========
-file(GLOB MAIN_SOURCES ${CMAKE_SOURCE_DIR}/src/*.c)
+file(GLOB MAIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.c)
 if(WIN32)
     set(APP_WIN32 WIN32)
 endif()

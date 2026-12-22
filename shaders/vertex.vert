@@ -10,7 +10,7 @@ layout (location = 1) in vec3 a_normal; // 顶点的局部法线
 // out 表示这个变量会传给片元着色器
 // 顶点着色器的 out 和片元着色器的 in 名字必须一致
 // out 传到片元着色器后，GPU 会对顶点间的值做插值（每个片元得到顶点间平滑过渡的值）
-out vec3 frag_pos; // 顶点的世界坐标
+// out vec3 frag_pos; // 顶点的世界坐标
 out vec3 normal; // 顶点的世界法线
 // uniform 是CPU传入的全局值，注意是靠名字关联的，两边名字必须一样。上面 in 的名字可以任意。
 uniform mat4 model;
@@ -26,7 +26,7 @@ void main() {
     // vec4(a_pos, 1.0) 把三维位置转化成齐次坐标(x, y, z, 1)
     // vec3(model * 齐次坐标) 用model矩阵从局部坐标变换到世界坐标，vec3去掉w（这里恒为1）
     vec4 p_obj = model * vec4(a_pos, 1.0); // 分子局部世界坐标（未旋转）
-    frag_pos = vec3(p_obj);
+    // frag_pos = vec3(p_obj);
     // 接下来要做的是法线变换，直接代码如下，公式推导见window.c。
     // normal = mat3(transpose(inverse(model))) * a_normal;
     // mat3 这里是取 mat4 的左上角3*3。由于model不涉及非仿射投影，最后一行一定是(0,0,0,1)，可以不要。法线平移不影响方向，所以平移部分可以不要。

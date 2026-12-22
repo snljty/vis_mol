@@ -6,15 +6,9 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-static const size_t SIMD_alignment = 64; // AVX512
-
-#ifdef USE_ALIGN_ALLOC
 void *my_malloc(size_t nbytes);
 void my_free(void *ptr);
-#else
-void *my_malloc(size_t nbytes);
-void my_free(void *ptr);
-#endif
 
-#endif
+#endif // ALIGN_ALLOC_H

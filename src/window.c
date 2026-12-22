@@ -255,11 +255,11 @@ static void compute_mol_center(void) {
     for (unsigned int i = 0u; i < mol->natoms; ++ i) {
         current_mass = mol->atomic_weights[i];
         vec3_copy(mass_weighted_coord, atom_coord(mol, i));
-        vec3_scale(mass_weighted_coord, current_mass);
+        vec3_scale_inplace(mass_weighted_coord, current_mass);
         vec3_add_inplace(mol_center, mass_weighted_coord);
         tot_mass += current_mass;
     }
-    vec3_scale_inverse(mol_center, tot_mass);
+    vec3_scale_inverse_inplace(mol_center, tot_mass);
 }
 
 // 计算分子的包围球半径（到质心的最大距离，要考虑到原子球也有半径；只算一次）
@@ -522,10 +522,10 @@ static void cursor_pos_callback(GLFWwindow *window, double xpos, double ypos) {
         // pan = (right * (-dx) + upv * (dy)) * pan_step
         vec3_copy(pan_x, right);
         vec3_copy(pan_y, upv);
-        vec3_scale(pan_x, -(float)dx);
-        vec3_scale(pan_y,  (float)dy);
+        vec3_scale_inplace(pan_x, -(float)dx);
+        vec3_scale_inplace(pan_y,  (float)dy);
         vec3_add(pan, pan_x, pan_y);
-        vec3_scale(pan, pan_step);
+        vec3_scale_inplace(pan, pan_step);
         pan_camera(pan);
         break;
     case GLFW_MOUSE_BUTTON_RIGHT:
@@ -537,7 +537,7 @@ static void cursor_pos_callback(GLFWwindow *window, double xpos, double ypos) {
         // dolly：带安全下限，避免相机推进/穿过分子
         float cand_eye[3];
         vec3_copy(cand_eye, forward);
-        vec3_scale(cand_eye, depth_pan);
+        vec3_scale_inplace(cand_eye, depth_pan);
         vec3_add_inplace(cand_eye, eye);
         float dcm_c[3];
         vec3_sub(dcm_c, cand_eye, mol_center);
@@ -546,7 +546,7 @@ static void cursor_pos_callback(GLFWwindow *window, double xpos, double ypos) {
         float min_D = 1.2f * (1.5f * mol_radius);
         if (Dc >= min_D) {        
             vec3_copy(pan, forward);
-            vec3_scale(pan, depth_pan);
+            vec3_scale_inplace(pan, depth_pan);
             pan_camera(pan);
         }
         // 否则忽略这次推进（已经太近）
@@ -828,9 +828,9 @@ void display(void) {
             bond_length = vec3_length(bond_vector);
             proportion = mol->atomic_covalence_radius[iatom] / (mol->atomic_covalence_radius[iatom] + mol->atomic_covalence_radius[jatom]);
             vec3_copy(bond_vector_i, bond_vector);
-            vec3_scale(bond_vector_i, proportion);
+            vec3_scale_inplace(bond_vector_i, proportion);
             vec3_copy(bond_vector_j, bond_vector);
-            vec3_scale(bond_vector_j, 1.f - proportion);
+            vec3_scale_inplace(bond_vector_j, 1.f - proportion);
             bond_length_i = bond_length * proportion;
             bond_length_j = bond_length * (1.f - proportion);
             scale[0] = scale[2] = STICK_RADIUS;
@@ -847,7 +847,7 @@ void display(void) {
             //     else
             //         mat4_set_rotation_x(model, (float)M_PI);     // d=-Y：绕 X 转 180°
             // } else {
-            //     vec3_scale_inverse(axis, axis_length);
+            //     vec3_scale_inverse_inplace(axis, axis_length);
             //     mat4_set_rotation_by_cos_angle(model, axis,
             //         vec3_included_angle_cos(cylinder_height_orientation, bond_vector_i));
             // }
@@ -861,13 +861,13 @@ void display(void) {
             if (axis_length < 1e-6f) {      // d ≈ -Y 的退化情形
                 mat4_set_rotation_x(model, (float)M_PI);   // 绕 X 轴转 180°，把 +Y → -Y
             } else {
-                vec3_scale_inverse(axis, axis_length);
+                vec3_scale_inverse_inplace(axis, axis_length);
                 mat4_set_rotation_by_cos_angle(model, axis, -1.f);
             }
 
             // 现在圆柱顶端应该在 bond_vector 的一半的位置，但是圆柱底端要平移到 iatom 的坐标位置
             vec3_copy(shift, bond_vector_i);
-            vec3_scale_inverse(shift, 2.f);
+            vec3_scale_inverse_inplace(shift, 2.f);
             vec3_add(translation, atom_coord(mol, iatom), shift);
             mat4_prepend_translation(model, translation);
 
@@ -901,7 +901,7 @@ void display(void) {
             //     else
             //         mat4_set_rotation_x(model, (float)M_PI);     // d=-Y：绕 X 转 180°
             // } else {
-            //     vec3_scale_inverse(axis, axis_length);
+            //     vec3_scale_inverse_inplace(axis, axis_length);
             //     mat4_set_rotation_by_cos_angle(model, axis,
             //         vec3_included_angle_cos(cylinder_height_orientation, bond_vector_i));
             // }
@@ -915,13 +915,13 @@ void display(void) {
             if (axis_length < 1e-6f) {      // d ≈ -Y 的退化情形
                 mat4_set_rotation_x(model, (float)M_PI);   // 绕 X 轴转 180°，把 +Y → -Y
             } else {
-                vec3_scale_inverse(axis, axis_length);
+                vec3_scale_inverse_inplace(axis, axis_length);
                 mat4_set_rotation_by_cos_angle(model, axis, -1.f);
             }
 
             // 现在圆柱顶端应该在 bond_vector 的一半的位置，但是圆柱顶端要平移到 jatom 的坐标位置
             vec3_copy(shift, bond_vector_j);
-            vec3_scale_inverse(shift, 2.f);
+            vec3_scale_inverse_inplace(shift, 2.f);
             vec3_sub(translation, atom_coord(mol, jatom), shift);
             mat4_prepend_translation(model, translation);
 
@@ -961,7 +961,7 @@ void display(void) {
             //     else
             //         mat4_set_rotation_x(model, (float)M_PI);     // d=-Y：绕 X 转 180°
             // } else {
-            //     vec3_scale_inverse(axis, axis_length);
+            //     vec3_scale_inverse_inplace(axis, axis_length);
             //     mat4_set_rotation_by_cos_angle(model, axis,
             //         vec3_included_angle_cos(cylinder_height_orientation, bond_vector));
             // }
@@ -975,13 +975,13 @@ void display(void) {
             if (axis_length < 1e-6f) {      // d ≈ -Y 的退化情形
                 mat4_set_rotation_x(model, (float)M_PI);   // 绕 X 轴转 180°，把 +Y → -Y
             } else {
-                vec3_scale_inverse(axis, axis_length);
+                vec3_scale_inverse_inplace(axis, axis_length);
                 mat4_set_rotation_by_cos_angle(model, axis, -1.f);
             }
 
             // 现在圆柱顶端应该在 bond_vector 的一半的位置，但是圆柱底端要平移到 iatom 的坐标位置
             vec3_copy(shift, bond_vector);
-            vec3_scale_inverse(shift, 2.f);
+            vec3_scale_inverse_inplace(shift, 2.f);
             vec3_add(translation, atom_coord(mol, iatom), shift);
             mat4_prepend_translation(model, translation);
 

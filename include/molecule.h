@@ -27,9 +27,11 @@
 #define PATH_MAX 4096
 #endif
 
+typedef char element_name[3];
+
 #ifdef HAVE_UTHASH
 typedef struct {
-    char element[3];
+    element_name element;
     unsigned int atomic_index;
     UT_hash_handle hh;
 } Periodic_table_item;
@@ -38,8 +40,6 @@ void generate_elements_hash_table(void);
 void destroy_elements_hash_table(void);
 
 #endif
-
-typedef char element_name[3];
 
 // char (*elements)[3] = (char (*)[3])malloc(natoms * sizeof(char[3]));
 
@@ -51,7 +51,7 @@ typedef struct {
     float *atomic_covalence_radius;
     float *atomic_weights;
     float *coordinates;
-    unsigned char *connections;
+    uint8_t *connections;
     float *distances; // atomic-pairwise distances
     float box[9];
     unsigned int *bonds_indices; // (iatom, jatom) pairs
@@ -89,17 +89,17 @@ void destroy_molecule(Molecule *mol);
 
 float *atom_coord(Molecule *mol, unsigned int iatom);
 
-unsigned char *atom_connection(Molecule *mol, unsigned int iatom, unsigned int jatom);
+uint8_t *atom_connection(Molecule *mol, unsigned int iatom, unsigned int jatom);
 
 float *atom_distance(Molecule *mol, unsigned int iatom, unsigned int jatom);
 
 void get_intramolecular_connectivity(Molecule *mol);
 
-void print_molecule(Molecule *mol); // const
+void print_molecule(const Molecule *mol);
 
-void print_intramolecular_connectivity(Molecule *mol); // const
+void print_intramolecular_connectivity(const Molecule *mol);
 
-void print_box(Molecule *mol); // const
+void print_box(const Molecule *mol);
 
 void allocate_molecule_memory(Molecule *mol);
 

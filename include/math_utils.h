@@ -28,10 +28,11 @@ void mat4_set_rotation_by_cos_angle(float *m, const float *axis, float cos_angle
 void mat4_set_perspective(float *m, float fov, float aspect, float near_, float far_);
 void mat4_set_orthographic(float *m, float left, float right, float bottom, float top, float near_, float far_);
 void mat4_set_look_at(float *m, const float *eye, const float *center, const float *up);
+// mind the aliasing issue!
 void mat4_topleft_to_mat3(float *m3, const float *m4);
 static inline void mat4_identity(float *m);
 static inline void mat4_set_translation(float *m, float x, float y, float z);
-static void mat4_prepend_translation(float *m, const float *trans);
+static inline void mat4_prepend_translation(float *m, const float *trans);
 static inline void mat4_set_rotation_x(float *m, float angle);
 static inline void mat4_set_rotation_y(float *m, float angle);
 static inline void mat4_set_rotation_z(float *m, float angle);
@@ -44,13 +45,14 @@ static inline void mat4_append_scale(float *m, const float *scale);
 static inline void mat4_topleft_transpose_mul_vec3(float *res, const float *m, const float *v);
 
 static inline float vec3_dot(const float *a, const float *b);
+// mind the aliasing issue!
 static inline void vec3_cross(float *res, const float *a, const float *b);
 static inline void vec3_add(float *res, const float *a, const float *b);
 static inline void vec3_add_inplace(float *a, const float *b);
 static inline void vec3_sub(float *res, const float *a, const float *b);
 static inline void vec3_sub_inplace(float *a, const float *b);
-static inline void vec3_scale(float *res, float s);
-static inline void vec3_scale_inverse(float *res, float s);
+static inline void vec3_scale_inplace(float *res, float s);
+static inline void vec3_scale_inverse_inplace(float *res, float s);
 static inline float vec3_squared_length(const float *v);
 static inline float vec3_length(const float *v);
 static inline void vec3_normalize(float *v);
@@ -60,6 +62,7 @@ float vec3_included_angle_cos(const float *a, const float *b);
 float vec3_included_angle(const float *a, const float *b);
 
 void mat3_identity(float *m);
+// mind the aliasing issue!
 void mat3_to_mat4_topleft(float *m4, const float *m3);
 void mat3_make_cross(float *m, const float *a);
 void mat3_add(float *res, const float *a, const float *b);
@@ -115,13 +118,13 @@ static inline void vec3_sub_inplace(float *a, const float *b) {
     a[2] -= b[2];
 }
 
-static inline void vec3_scale(float *res, float s) {
+static inline void vec3_scale_inplace(float *res, float s) {
     res[0] *= s;
     res[1] *= s;
     res[2] *= s;
 }
 
-static inline void vec3_scale_inverse(float *res, float s) {
+static inline void vec3_scale_inverse_inplace(float *res, float s) {
     if (s == 0.f) return;
     res[0] /= s;
     res[1] /= s;
@@ -138,7 +141,7 @@ static inline float vec3_length(const float *v) {
 
 static inline void vec3_normalize(float *v) {
     float len = vec3_length(v);
-    if (len > 0.f) vec3_scale_inverse(v, len);
+    if (len > 0.f) vec3_scale_inverse_inplace(v, len);
 }
 
 static inline void vec3_copy(float *v, const float *old) {
@@ -163,7 +166,7 @@ static inline void mat4_identity(float *m) {
     1.0f;
 }
 
-static void mat4_prepend_translation(float *m, const float *trans) {
+static inline void mat4_prepend_translation(float *m, const float *trans) {
     // prepend translation to a matrix
     // note that other parts of m should be set before.
     mat4_get(m, 0, 3) += trans[0];

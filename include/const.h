@@ -6,7 +6,7 @@ extern const unsigned int max_atomic_number;
 
 extern const char *const elements_list[];
 
-// RGB color for each element
+// RGB color for each element, R G B for each. this is a flatten array.
 extern const float element_colors_list[];
 
 const float *element_color(unsigned int ielement);

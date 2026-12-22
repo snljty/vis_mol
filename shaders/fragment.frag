@@ -1,5 +1,5 @@
 #version 330 core
-in vec3 frag_pos; // 输入，来源于顶点着色器插值，世界坐标下的顶点坐标，要和顶点着色器变量名一致
+// in vec3 frag_pos; // 输入，来源于顶点着色器插值，世界坐标下的顶点坐标，要和顶点着色器变量名一致
 in vec3 normal; // 输入，来源于顶点着色器插值，世界坐标下的顶点法线，要和顶点着色器变量名一致
 out vec4 frag_color; // 输出，片元最终颜色（RGBA），CPU 端对应 object_color 等
 // CPU传来的全局变量，要和CPU部分变量名一致

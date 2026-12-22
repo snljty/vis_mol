@@ -68,7 +68,7 @@ inline float *atom_coord(Molecule *mol, unsigned int iatom) {
     return mol->coordinates + iatom * 3;
 }
 
-inline unsigned char *atom_connection(Molecule *mol, unsigned int iatom, unsigned int jatom) {
+inline uint8_t *atom_connection(Molecule *mol, unsigned int iatom, unsigned int jatom) {
     return mol->connections + iatom * mol->natoms + jatom;
 }
 
@@ -444,27 +444,28 @@ Molecule *read_out(const char *ifilename) {
                     exit(EXIT_FAILURE);
                 }
             }
-            int index;
+            int current_index;
             float coord[3];
             unsigned int iatom = 0u;
             unsigned int idim = 0u;
             while (fgets(line, BUFSIZ, ifile)) {
                 if (strstr(line, "--------")) break;
                 if (sscanf(line, "%*d%d%*d%g%g%g", 
-                    &index, coord, coord + 1, coord + 2) != 4) {
+                    &current_index, coord, coord + 1, coord + 2) != 4) {
                     fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
                     exit(EXIT_FAILURE);
                 }
-                if (index != -2) {
+                if (current_index != -2) {
                     if (iatom == mol->natoms) {
                         fprintf(stderr, "Error! Extra atom found.\n");
                         exit(EXIT_FAILURE);
                     }
-                    if (index < 0 || index > (int)max_atomic_number) {
-                        fprintf(stderr, "Error! Invalid atomic index: %d\n", index);
+                    if (current_index < 0 || current_index > (int)max_atomic_number) {
+                        fprintf(stderr, "Error! Invalid atomic index: %d\n", current_index);
                         exit(EXIT_FAILURE);
                     }
-                    strcpy(mol->elements[iatom], elements_list[index]);
+                    mol->atomic_indices[iatom] = current_index;
+                    strcpy(mol->elements[iatom], elements_list[current_index]);
                     set_atomic_properties(mol, iatom);
                     memcpy(atom_coord(mol, iatom), coord, 3 * sizeof(float));
                     ++ iatom;
@@ -565,7 +566,7 @@ Molecule *read_fch(const char *ifilename) {
     content[16] = '\0';
     content[12] = '\0';
     for (unsigned int iatom = 0; iatom < mol->natoms; ++ iatom) {
-        unsigned int index = 0u;
+        unsigned int current_index = 0u;
         if (iatom % 6 == 0) {
             if (!fgets(line, BUFSIZ, ifile)) {
                 fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
@@ -579,11 +580,12 @@ Molecule *read_fch(const char *ifilename) {
         }
         strncpy(content, line_pos, 12);
         line_pos += 12;
-        if (sscanf(content, "%u", &index) != 1 || index > max_atomic_number) {
+        if (sscanf(content, "%u", &current_index) != 1 || current_index > max_atomic_number) {
             fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
             exit(EXIT_FAILURE);
         }
-        strcpy(mol->elements[iatom], elements_list[index]);
+        mol->atomic_indices[iatom] = current_index;
+        strcpy(mol->elements[iatom], elements_list[current_index]);
         set_atomic_properties(mol, iatom);
     }
 
@@ -912,24 +914,19 @@ Molecule *read_molden(const char *ifilename) {
                 }
             }
         } else if (strstr(line, "[Atoms]")) {
-            unsigned int atomic_index = 0u;
             unsigned int current_index = 0u;
             for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
-                if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%2s%u%u%g%g%g", 
+                if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%2s%*u%u%g%g%g", 
                     mol->elements[iatom], 
                     &current_index, 
-                    &atomic_index, 
                     atom_coord(mol, iatom), 
                     atom_coord(mol, iatom) + 1, 
-                    atom_coord(mol, iatom) + 2) != 6 || current_index != iatom + 1) {
+                    atom_coord(mol, iatom) + 2) != 5) {
                     fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
                     exit(EXIT_FAILURE);
                 }
+                mol->atomic_indices[iatom] = current_index;
                 set_atomic_properties(mol, iatom);
-                if (mol->atomic_indices[iatom] != atomic_index) {
-                    fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
-                    exit(EXIT_FAILURE);
-                }
             }
         } else if (strstr(line, "[Cell]")) {
             float coord[3];
@@ -1022,11 +1019,11 @@ Molecule *read_cub(const char *ifilename) {
         memcpy(mol->box + 3 * idim, coord, 3 * sizeof(float));
     }
 
-    unsigned int atomic_index = 0u;
+    unsigned int current_index = 0u;
     float atom_index_real = 0.f;
     for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
         if (!fgets(line, BUFSIZ, ifile) || sscanf(line, "%u%g%g%g%g", 
-            &atomic_index, 
+            &current_index, 
             &atom_index_real, 
             atom_coord(mol, iatom), 
             atom_coord(mol, iatom) + 1, 
@@ -1034,7 +1031,8 @@ Molecule *read_cub(const char *ifilename) {
             fprintf(stderr, "Error! Cannot read atom %u.\n", iatom + 1);
             exit(EXIT_FAILURE);
         }
-        strcpy(mol->elements[iatom], elements_list[atomic_index]);
+        mol->atomic_indices[iatom] = current_index;
+        strcpy(mol->elements[iatom], elements_list[current_index]);
         set_atomic_properties(mol, iatom);
     }
 
@@ -1122,7 +1120,7 @@ void get_intramolecular_connectivity(Molecule *mol) {
             *atom_distance(mol, jatom, iatom) = v2;
             if (v2 <= v1 * scale_tol) {
                 *atom_connection(mol, iatom, jatom) = \
-                *atom_connection(mol, jatom, iatom) = (unsigned char)1u;
+                *atom_connection(mol, jatom, iatom) = (uint8_t)1u;
                 ++ mol->nbonds;
             }
         }
@@ -1166,7 +1164,7 @@ void get_intramolecular_connectivity(Molecule *mol) {
 
             if (v2 <= v1 * scale_tol) {
                 *atom_connection(mol, iatom, jatom) = \
-                *atom_connection(mol, jatom, iatom) = (unsigned char)1u;
+                *atom_connection(mol, jatom, iatom) = (uint8_t)1u;
                 ++ mol->nbonds;
             }
         }
@@ -1185,23 +1183,23 @@ void get_intramolecular_connectivity(Molecule *mol) {
     }
 }
 
-void print_molecule(Molecule *mol) {
+void print_molecule(const Molecule *mol) {
     printf("%5u\n", mol->natoms);
     printf("%s\n", mol->title);
     for (unsigned int iatom = 0; iatom < mol->natoms; ++ iatom) {
         printf(" %2s        %13.8f    %13.8f    %13.8f\n", 
             mol->elements[iatom], 
-            atom_coord(mol, iatom)[0], 
-            atom_coord(mol, iatom)[1], 
-            atom_coord(mol, iatom)[2]);
+            atom_coord((Molecule *)mol, iatom)[0], 
+            atom_coord((Molecule *)mol, iatom)[1], 
+            atom_coord((Molecule *)mol, iatom)[2]);
     }
 }
 
-void print_intramolecular_connectivity(Molecule *mol) {
+void print_intramolecular_connectivity(const Molecule *mol) {
     for (unsigned int iatom = 0u; iatom < mol->natoms; ++ iatom) {
         printf("%u", iatom + 1);
         for (unsigned int jatom = iatom + 1; jatom < mol->natoms; ++ jatom) {
-            if (*atom_connection(mol, iatom, jatom)) {
+            if (*atom_connection((Molecule *)mol, iatom, jatom)) {
                 printf(" %u %.0f", jatom + 1, 1.);
             }
         }
@@ -1209,7 +1207,7 @@ void print_intramolecular_connectivity(Molecule *mol) {
     }
 }
 
-void print_box(Molecule *mol) {
+void print_box(const Molecule *mol) {
     if (mol->ndim) {
         for (unsigned int idim = 0u; idim < 3u; ++ idim) {
             for (unsigned int jbox = 0u; jbox < 3u; ++ jbox) {
@@ -1233,7 +1231,7 @@ void allocate_molecule_memory(Molecule *mol) {
     if (mol->coordinates) my_free(mol->coordinates);
     mol->coordinates = (float *)my_malloc(3 * mol->natoms * sizeof(float));
     if (mol->connections) my_free(mol->connections);
-    mol->connections = (unsigned char *)my_malloc(mol->natoms * mol->natoms);
+    mol->connections = (uint8_t *)my_malloc(mol->natoms * mol->natoms);
     if (mol->distances) my_free(mol->distances);
     mol->distances = (float *)my_malloc(mol->natoms * mol->natoms * sizeof(float));
     if (!(mol->elements && mol->atomic_indices && mol->atomic_covalence_radius && 
@@ -1241,14 +1239,16 @@ void allocate_molecule_memory(Molecule *mol) {
           fprintf(stderr, "Error! Cannot allocate memory.\n");
           exit(EXIT_FAILURE);
     }
-    memset(mol->connections, 0, mol->natoms * mol->natoms);
-    memset(mol->distances, 0, mol->natoms * mol->natoms * sizeof(float));
+    // memset(mol->connections, 0, mol->natoms * mol->natoms);
+    // memset(mol->distances, 0, mol->natoms * mol->natoms * sizeof(float));
 }
 
 void set_atomic_properties(Molecule *mol, unsigned int iatom) {
-    mol->atomic_indices[iatom] = get_atomic_index(mol->elements[iatom]);
-    if (!mol->atomic_indices[iatom]) {
-        fprintf(stderr, "Warning: unrecognizable element: \"%s\", regarding as dummy atom.\n", mol->elements[iatom]);
+        if (!mol->atomic_indices[iatom]) {
+        mol->atomic_indices[iatom] = get_atomic_index(mol->elements[iatom]);
+        if (!mol->atomic_indices[iatom]) {
+            fprintf(stderr, "Warning: unrecognizable element: \"%s\", regarding as dummy atom.\n", mol->elements[iatom]);
+        }
     }
     mol->atomic_covalence_radius[iatom] = covalence_radius_list[mol->atomic_indices[iatom]];
     mol->atomic_weights[iatom] = standard_atomic_weight_list[mol->atomic_indices[iatom]];
