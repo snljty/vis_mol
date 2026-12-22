@@ -24,12 +24,20 @@ int main(int argc, char **argv) {
     // 注册回调函数
     register_callbacks();
 
-    // 进入事件循环（永不返回）
-    glutMainLoop();
+    // GLFW 没有 glutMainLoop：自己写事件循环。
+    // display() 末尾已经 glfwSwapBuffers(window) 并受 glfwSwapInterval(1) 的 VSync 限制，
+    // 这里只需要每帧 display + poll 处理输入事件（触发 key/mouse/scroll 回调）。
+    while (!glfwWindowShouldClose(window)) {
+        display();
+        glfwPollEvents();
+    }
 
-    // 这两行实际永远执行不到
+    // 循环退出后才执行得到
     destroy_molecule(mol);
     mol = NULL;
+    glfwDestroyWindow(window);
+    window = NULL;
+    glfwTerminate();
 
     return 0;
 }

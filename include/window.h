@@ -2,12 +2,17 @@
 #ifndef WINDOW_H
 #define WINDOW_H
 
+// 这行也可以不用写，只要CMake里面强制加了这个宏定义就行
+// #define GLFW_INCLUDE_NONE
 #include <glad/glad.h>
-#include <GL/freeglut.h>
+#include <GLFW/glfw3.h>
 
 #include "molecule.h"
 
 // 窗口尺寸是全局变量，在 window.c 中定义
+
+// GLFW 窗口对象，在 window.c 中定义
+extern GLFWwindow *window;
 
 // 着色器代码，在shader.h中直接引用
 extern const char vertex_shader_source[];
