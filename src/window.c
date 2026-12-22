@@ -241,6 +241,9 @@ static void key_callback(GLFWwindow *window, int key, int scancode, int action, 
 // 窗口 framebuffer 尺寸变化
 static void framebuffer_resize_callback(GLFWwindow *window, int width, int height);
 
+// 报错部分
+static void glfw_error_callback(int error_code, const char *description);
+
 
 // 计算分子质心（只调用一次，分子坐标加载后不变）
 static void compute_mol_center(void) {
@@ -605,6 +608,10 @@ static void framebuffer_resize_callback(GLFWwindow *window, int width, int heigh
     if (width != msaa_width || height != msaa_height) {
         create_msaa_framebuffer(width, height);
     }
+}
+
+static void glfw_error_callback(int error_code, const char *description) {
+    fprintf(stderr, "GLFW error %d (0x%X): %s\n", error_code, error_code, description);
 }
 
 
@@ -1101,6 +1108,9 @@ int init_window(int argc, char **argv) {
     destroy_elements_hash_table();
     #endif
 
+    // glfwInit 之前就可以设
+    glfwSetErrorCallback(glfw_error_callback);
+
     // 在 OpenGL 部分必须第一个被整个程序调用，初始化 GLFW 库本身（取代 glutInit）
     if (!glfwInit()) {
         fprintf(stderr, "Failed to initialize GLFW\n");
@@ -1131,7 +1141,10 @@ int init_window(int argc, char **argv) {
     // 这里只有一个窗口，填 NULL。
     window = glfwCreateWindow(win_width, win_height, ifilename, NULL, NULL);
     if (!window) {
-        fprintf(stderr, "Failed to create GLFW window\n");
+        const char *desc = NULL;
+        int code = glfwGetError(&desc);
+        fprintf(stderr, "glfwCreateWindow failed: %d (0x%X): %s\n",
+                code, code, desc ? desc : "(no description)");
         glfwTerminate();
         exit(EXIT_FAILURE);
     }
