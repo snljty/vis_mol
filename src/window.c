@@ -1111,6 +1111,12 @@ int init_window(int argc, char **argv) {
     // glfwInit 之前就可以设
     glfwSetErrorCallback(glfw_error_callback);
 
+    // 强制使用 X11，因为 WSLg 的 Wayland/EGL 给不出合适的 EGLConfig。
+    // 运行时候强制 GLFW_PLATFORM_X11 也行，这之后走的是 WSLg 的 XWayland/GLX。
+    #if defined(__linux__)
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+    #endif
+
     // 在 OpenGL 部分必须第一个被整个程序调用，初始化 GLFW 库本身（取代 glutInit）
     if (!glfwInit()) {
         fprintf(stderr, "Failed to initialize GLFW\n");
