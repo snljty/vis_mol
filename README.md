@@ -2,7 +2,7 @@
 C 语言的简易分子可视化程序。
 除了几行着色器代码的 GLSL，整个程序由纯 C 语言构成。
 
-支持 Gaussian 的.gjf、.out、.fch、.cub 格式和标准的 .xyz、.wfn、.chg、.molden 格式。目前版本只读分子坐标。
+支持 Gaussian 的.gjf、.out、.fch、.cub、.wfn 格式和标准的 .xyz、.chg、.molden 格式。目前版本只读分子坐标。
 
 编译使用了 GLFW3 库用来处理窗口、事件响应、OpenGL 上下文、双缓冲交换、事件循环等，默认静态链接。如果动态链接，运行时候需要 GNU 编译器编译的 glfw3.dll。
 GLFW3 库可以从 [GLFW3](https://www.glfw.org/ "GLFW3") 下载并自行编译。

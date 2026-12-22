@@ -13,8 +13,11 @@ int win_width = 1000, win_height = 800;
 // 化学键半径
 const float STICK_RADIUS = 0.1f;
 
-// 分子
+// 分子，全局变量
 Molecule *mol = NULL;
+
+// 窗口，全局变量
+GLFWwindow *window = NULL;
 
 // gl* 这些函数报错通常不返回错误码，而是设定全局错误标志：
 // GLenum err = glGetError();
@@ -220,14 +223,23 @@ static void save_initial_view(void);
 
 // 恢复初始视角（双击恢复）
 static void restore_initial_view(void);
+
+
 // 滚轮：统一改规范 view_size（正交、透视都由此推导投影）
-static void mouse_wheel_func(int wheel, int direction, int x, int y);
+static void scroll_callback(GLFWwindow *window, double xoffset, double yoffset);
 
-// 鼠标按键 + 滚轮回调
-static void mouse_func(int button, int state, int x, int y);
-
+// 鼠标按键
 // 按住拖动回调：左=绕X/Y，中=沿X/Y平移，右=绕Z + 沿Z平移。一律让分子“跟手”（抓分子约定）
-static void motion_func(int x, int y);
+static void mouse_button_callback(GLFWwindow *window, int button, int action, int mods);
+
+// 鼠标移动（GLFW 里是“光标位置”回调，含没按键时）
+static void cursor_pos_callback(GLFWwindow *window, double xpos, double ypos);
+
+// 键盘
+static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mods);
+
+// 窗口 framebuffer 尺寸变化
+static void framebuffer_resize_callback(GLFWwindow *window, int width, int height);
 
 
 // 计算分子质心（只调用一次，分子坐标加载后不变）
@@ -334,7 +346,7 @@ static void create_msaa_framebuffer(int width, int height) {
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, width, height);
     err = glGetError();
     if (err != GL_NO_ERROR) {
-        fprintf(stderr, "MSAA color RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
+        fprintf(stderr, "MSAA depth RBO: glRenderbufferStorageMultisample failed (0x%X)\n", err);
         goto msaa_fallback;
     }
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
@@ -404,39 +416,33 @@ static void restore_initial_view(void) {
     mat4_copy(rot, saved_rot);
 }
 
+
 // 滚轮：统一改规范 view_size（正交、透视都由此推导投影）
-static void mouse_wheel_func(int wheel, int direction, int x, int y) {
-    (void)wheel; // 滚轮编号，大多数鼠标只有1个滚轮，则这个参数一定是0。
-    // x 和 y 是此时鼠标指针坐标
-    (void)x;
-    (void)y;
-    // direction 是+1代表向上滚（远离用户），-1代表向下滚（靠近用户）。
-    if (direction == 0) return;
-    if (direction > 0) {
+static void scroll_callback(GLFWwindow *window, double xoffset, double yoffset) {
+    (void)window;
+    (void)xoffset;
+    // yoffset > 0 代表向上滚（远离用户），< 0 向下滚（靠近用户）
+    if (yoffset == 0.0) return;
+    if (yoffset > 0.0) {
         view_size /= ZOOM_FACTOR;   // 滚上=缩小
     } else {
         view_size *= ZOOM_FACTOR;   // 滚下=放大
     }
-    // 通知 GLUT "窗口内容过时了，下次空闲时请重新调用一次显示回调（display）重绘"。
-    // 窗口默认不是"每帧都自动重画"的。
-    // 只有发生事件（窗口大小改变、被遮挡后重新暴露、你显式请求重绘等）时，GLUT 才会调用 glutDisplayFunc 注册的 display()。
-    glutPostRedisplay();
 }
 
-// 鼠标按键 + 滚轮回调
-static void mouse_func(int button, int state, int x, int y) {
-    // 滚轮已由 mouse_wheel_func 单独处理，这里不碰 GLUT_WHEEL_*
+static void mouse_button_callback(GLFWwindow *window, int button, int action, int mods) {
+    (void)mods;
+    // 滚轮已由 scroll_callback 单独处理
 
-    if (state == GLUT_DOWN) {
+    if (action == GLFW_PRESS) {
         // 中键双击检测（左右键双击暂时无视）
-        if (button == GLUT_MIDDLE_BUTTON) {
-            // GLUT_ELAPSED_TIME 是程序启动到现在时间，单位毫秒。
-            long now = (long)glutGet(GLUT_ELAPSED_TIME);
+        if (button == GLFW_MOUSE_BUTTON_MIDDLE) {
+            // glfwGetTime() 返回秒，乘 1000 变毫秒
+            long now = (long)(glfwGetTime() * 1000.0);
             if (now - last_middle_click_ms < DOUBLE_CLICK_MS) {
                 restore_initial_view();
                 drag_button = DRAG_NONE;   // 双击不作为拖动起点
                 last_middle_click_ms = -DOUBLE_CLICK_MS - 1;
-                glutPostRedisplay();
                 return;
             }
             last_middle_click_ms = now;
@@ -445,16 +451,25 @@ static void mouse_func(int button, int state, int x, int y) {
             last_middle_click_ms = -DOUBLE_CLICK_MS - 1;
         }
 
-        drag_button = button;
-        last_mouse_x = x;
-        last_mouse_y = y;
-    } else {
+        drag_button = button;  // 直接存 GLFW_MOUSE_BUTTON_* 的值
+
+        // GLFW 的 mouse button 回调没有 x,y 参数，要自己查光标位置
+        double cx, cy;
+        glfwGetCursorPos(window, &cx, &cy);
+        last_mouse_x = (int)cx;
+        last_mouse_y = (int)cy;
+    } else if (action == GLFW_RELEASE) {
         drag_button = DRAG_NONE;
     }
 }
 
 // 按住拖动回调：左=绕X/Y，中=沿X/Y平移，右=绕Z + 沿Z平移。一律让分子“跟手”（抓分子约定）
-static void motion_func(int x, int y) {
+static void cursor_pos_callback(GLFWwindow *window, double xpos, double ypos) {
+    (void)window;
+    int x = (int)xpos;
+    int y = (int)ypos;
+
+    // GLUT 的 glutMotionFunc 只在按住键移动时调，GLFW 的 cursor callback 鼠标一动就调
     if (drag_button == DRAG_NONE) return; // 没有拖拽
     int dx = x - last_mouse_x;
     int dy = y - last_mouse_y;
@@ -483,7 +498,7 @@ static void motion_func(int x, int y) {
     float pan_x[3], pan_y[3];
 
     switch (drag_button) {
-    case GLUT_LEFT_BUTTON:
+    case GLFW_MOUSE_BUTTON_LEFT:
         // 视图空间轨道旋转，抓近表面（近侧基准）：前侧跟手
         // 水平拖→绕屏幕"竖直轴" upv：往右拖(dx>0)→前侧向右
         mat4_set_rotation(r, upv, (float)dx * ROT_SPEED);
@@ -493,7 +508,7 @@ static void motion_func(int x, int y) {
         mat4_set_rotation(r, right, (float)dy * ROT_SPEED);
         mat4_lmul_inplace(rot, r);               // rot = R_right * rot
         break;
-    case GLUT_MIDDLE_BUTTON:
+    case GLFW_MOUSE_BUTTON_MIDDLE:
         // 屏幕平面内平移（把分子当物体往屏幕上拖）
         // 视线沿 -right 平移 ⇒ 分子向右移；视线沿 +upv 平移 ⇒ 分子向下移
         // pan = (right * (-dx) + upv * (dy)) * pan_step
@@ -505,7 +520,7 @@ static void motion_func(int x, int y) {
         vec3_scale(pan, pan_step);
         pan_camera(pan);
         break;
-    case GLUT_RIGHT_BUTTON:
+    case GLFW_MOUSE_BUTTON_RIGHT:
         // 滚转：绕屏幕"深处"轴 forward
         mat4_set_rotation(r, forward, (float)dx * ROLL_SPEED);
         mat4_lmul_inplace(rot, r);               // rot = R_forward * rot
@@ -532,8 +547,61 @@ static void motion_func(int x, int y) {
         return;
         break;
     }
-    glutPostRedisplay();
 }
+
+// 键盘回调
+static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mods) {
+    (void)scancode;
+    if (action != GLFW_PRESS && action != GLFW_REPEAT) return; // 放开不管
+
+    float clip_step = 0.1f * mol_radius;   // 每次调整 0.1 个分子半径
+    float max_clip_far_offset;              // 避免把远裁平面推的太远
+
+    switch (key) {
+    case GLFW_KEY_ESCAPE: // ESC
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
+        break;
+    case GLFW_KEY_V: // v 切换正交/透视
+        use_perspective = !use_perspective;
+        break;
+    case GLFW_KEY_LEFT_BRACKET: // '[' 或 Shift+'[' = '{'
+        if (mods & GLFW_MOD_SHIFT) {
+            clip_far_offset -= clip_step;     // '{' 远裁剪面偏移拉近
+        } else {
+            clip_near_offset -= clip_step;    // '[' 近裁剪面偏移朝相机靠近
+        }
+        break;
+    case GLFW_KEY_RIGHT_BRACKET: // ']' 或 Shift+']' = '}'
+        if (mods & GLFW_MOD_SHIFT) {
+            clip_far_offset += clip_step;     // '}' 远裁剪面偏移推远
+            max_clip_far_offset = clip_near_offset + 10.0f * mol_radius;
+            if (clip_far_offset > max_clip_far_offset) clip_far_offset = max_clip_far_offset;
+        } else {
+            clip_near_offset += clip_step;    // ']' 近裁剪面偏移推远
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+// 窗口大小变化回调
+static void framebuffer_resize_callback(GLFWwindow *window, int width, int height) {
+    (void)window;
+    // 防止窗口被最小化时候渲染异常和aspect的除以0风险
+    if (width < 1) width = 1;
+    if (height < 1) height = 1;
+
+    win_width  = width;
+    win_height = height;
+    glViewport(0, 0, width, height); // 左下角x y坐标、宽度和高度
+
+    // 如果窗口尺寸变了，MSAA FBO 也要重建（尺寸相同就跳过，避免拖动窗口时反复重建）
+    if (width != msaa_width || height != msaa_height) {
+        create_msaa_framebuffer(width, height);
+    }
+}
+
 
 // 创建 VAO（包含 VBO 和 EBO）
 GLuint create_VAO(float *vertices, int vertex_count,
@@ -982,9 +1050,7 @@ void display(void) {
     }
     // 把 READ 和 DRAW 两个绑定点都恢复成默认帧缓冲 0，避免影响后续代码。
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-    glutSwapBuffers(); // 双缓冲模式把"后缓冲"和"前缓冲"交换
-    glutPostRedisplay();  // 持续刷新，刷新率未开启垂直同步取决于GPU计算力，开启了取决于屏幕刷新率（和GPU最大计算力的最小值）
+    glfwSwapBuffers(window); // 双缓冲模式把"后缓冲"和"前缓冲"交换
     // glUseProgram(0); // 解除激活着色器，通常没必要而且不这么做，核心模式没有着色器无法绘图。
 }
 
@@ -1137,7 +1203,7 @@ int init_window(int argc, char **argv) {
     // 顺便把 win_width/win_height 设成像素尺寸（HiDPI 下和 window size 不同）。
     int fb_width, fb_height;
     glfwGetFramebufferSize(window, &fb_width, &fb_height);
-    reshape(fb_width, fb_height);
+    framebuffer_resize_callback(window, fb_width, fb_height);
 
     return 0;
 }
@@ -1236,63 +1302,13 @@ void init_scene(void) {
     create_msaa_framebuffer(win_width, win_height);
 }
 
-// 窗口大小变化回调
-void reshape(int w, int h) {
-    // 防止窗口被最小化时候渲染异常和aspect的除以0风险
-    if (w < 1) w = 1;
-    if (h < 1) h = 1;
-
-    win_width  = w;
-    win_height = h;
-    glViewport(0, 0, w, h); // 左下角x y坐标、宽度和高度
-
-    // 如果窗口尺寸变了，MSAA FBO 也要重建（尺寸相同就跳过，避免拖动窗口时反复重建）
-    if (w != msaa_width || h != msaa_height) {
-        create_msaa_framebuffer(w, h);
-    }
-}
-
-// 键盘回调（ESC 退出）
-void keyboard(unsigned char key, int x, int y) {
-    (void)x;
-    (void)y;
-    float clip_step = 0.1f * mol_radius;   // 每次调整 0.1 个分子半径
-    float max_clip_far_offset; // 避免把远裁平面推的太远
-    switch (key) {
-    case 0x1B: exit(EXIT_SUCCESS); break;  // ESC
-    case 'v': // v 切换正交/透视
-        use_perspective = !use_perspective;
-        glutPostRedisplay();
-        break;
-    case '[': // 近裁剪面偏移朝相机靠近（切得更少）
-        clip_near_offset -= clip_step;
-        glutPostRedisplay();
-        break;
-    case ']': // 近裁剪面偏移推远（切入分子看内部）
-        clip_near_offset += clip_step; 
-        glutPostRedisplay();
-        break;
-    case '{': // 远裁剪面偏移拉近
-        clip_far_offset -= clip_step;
-        glutPostRedisplay();
-        break;
-    case '}': // 远裁剪面偏移推远
-        clip_far_offset += clip_step;
-        max_clip_far_offset = clip_near_offset + 10.0f * mol_radius;
-        if (clip_far_offset > max_clip_far_offset) clip_far_offset = max_clip_far_offset;
-        glutPostRedisplay();
-        break;
-    default:
-        break;
-    }
-}
 
 // 注册回调
 void register_callbacks(void) {
-    glutDisplayFunc(display);
-    glutReshapeFunc(reshape);
-    glutKeyboardFunc(keyboard);
-    glutMouseFunc(mouse_func);
-    glutMotionFunc(motion_func);
-    glutMouseWheelFunc(mouse_wheel_func);
+    glfwSetKeyCallback(window, key_callback);
+    glfwSetMouseButtonCallback(window, mouse_button_callback);
+    glfwSetCursorPosCallback(window, cursor_pos_callback);
+    glfwSetScrollCallback(window, scroll_callback);
+    glfwSetFramebufferSizeCallback(window, framebuffer_resize_callback);
 }
+
